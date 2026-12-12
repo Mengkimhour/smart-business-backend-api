@@ -10,7 +10,6 @@
 phpunit.xml.bak
 check2.php
 check_permissions.php
-debug_ai.php
 test_permissions.php
 test_permissions2.php
 

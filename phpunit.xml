@@ -26,8 +26,5 @@
         <env name="CACHE_DRIVER" value="array"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
         <env name="MAIL_MAILER" value="array"/>
-
-        <!-- AI Service -->
-        <env name="AI_SERVICE_URL" value="http://127.0.0.1:8001"/>
     </php>
 </phpunit>

@@ -5,7 +5,7 @@ namespace Database\Seeders;
 use App\Models\{Brand, Business, Category, Customer, Expense, Inventory, InventoryMovement, Notification, Payment, Product, Purchase, PurchaseItem, Sale, SaleItem, Supplier, User};
 use Illuminate\Database\Seeder;
 
-/** Deterministic demo catalogue + 60 days of sales so dashboards/reports/AI have data. Skips if products exist. */
+/** Deterministic demo catalogue + 60 days of sales so dashboards/reports have data. Skips if products exist. */
 class DemoDataSeeder extends Seeder
 {
     public function run(): void

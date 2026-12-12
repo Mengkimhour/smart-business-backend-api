@@ -1,8 +1,10 @@
 <?php
+
 return [
     'base_currency' => 'USD',
     'currencies' => ['USD', 'KHR'],
     'default_exchange_rate' => 4047.000000,
+
     'permission_groups' => [
         'dashboard' => ['view'],
         'products' => ['view', 'create', 'update', 'delete', 'export'],
@@ -19,7 +21,6 @@ return [
         'roles' => ['view', 'create', 'update', 'delete', 'manage'],
         'branches' => ['view', 'create', 'update', 'delete'],
         'reports' => ['view', 'export'],
-        'ai' => ['view'],
         'settings' => ['view', 'update'],
         'payments' => ['view', 'approve', 'reject'],
     ],

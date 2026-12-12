@@ -93,18 +93,4 @@ class Phase7EmptyDbTest extends BaseTestCase
         $this->assertNotNull($r->json('data.business_id'));
         $this->assertSame('super_admin', $r->json('data.role.slug'));
     }
-
-    public function test_empty_ai_chat_degrades_without_crashing(): void
-    {
-        // AI bridge is network-backed with a timeout; fake the FastAPI response to keep this offline.
-        \Illuminate\Support\Facades\Http::fake(['*/api/ai/chatbot' => \Illuminate\Support\Facades\Http::response([
-            'success' => true,
-            'data' => ['type' => 'insight', 'intent' => 'sales_today', 'title' => 'Today', 'summary' => 'No sales yet', 'metrics' => [], 'alerts' => [], 'recommendations' => [], 'follow_ups' => []],
-        ])]);
-        Sanctum::actingAs(\App\Models\User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
-        $r = $this->postJson('/api/v1/ai/chat', ['message' => "what are today's sales?"]);
-        $r->assertOk()->assertJsonPath('data.intent', 'sales_today');
-        // A subsequent real call on an empty tenant should still 503 gracefully if service is down (validation first).
-        $this->postJson('/api/v1/ai/chat', ['message' => ''])->assertStatus(422);
-    }
 }

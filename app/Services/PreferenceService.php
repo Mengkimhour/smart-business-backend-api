@@ -5,7 +5,7 @@ namespace App\Services;
 use App\Models\User;
 use App\Models\UserPreference;
 
-/** User settings, dashboard/navigation/AI preferences — namespaced keys (sbs.dashboard, sbs.layout, sbs.ai.settings, theme, language, currency). */
+/** User settings, dashboard/navigation preferences — namespaced keys (sbs.dashboard, sbs.layout, theme, language, currency). */
 class PreferenceService
 {
     public const ALLOWED_PREFIX = ['sbs.', 'theme', 'language', 'currency'];

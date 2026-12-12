@@ -166,8 +166,8 @@ class BusinessSeeder extends Seeder
             ]
         );
 
-        // Get all permissions.
-        $all = Permission::pluck('id', 'name');
+        // Get all permissions (excluding ai.* permission rows).
+        $all = Permission::where('name', 'not like', 'ai.%')->pluck('id', 'name');
 
         // Filter permissions by module/group.
         $by = fn (array $groups, array $extra = []) =>
@@ -213,7 +213,6 @@ class BusinessSeeder extends Seeder
                         'purchases',
                         'inventory',
                         'reports',
-                        'ai',
                     ],
                     [
                         'expenses.view',
@@ -237,7 +236,6 @@ class BusinessSeeder extends Seeder
                         'customers.view',
                         'suppliers.view',
                         'payments.view',
-                        'ai.view',
                         'settings.view',
                         'settings.update',
                     ]
@@ -257,7 +255,6 @@ class BusinessSeeder extends Seeder
                         'products.view',
                         'categories.view',
                         'brands.view',
-                        'ai.view',
                         'settings.view',
                         'settings.update',
                     ]
@@ -280,7 +277,6 @@ class BusinessSeeder extends Seeder
                     [
                         'dashboard.view',
                         'reports.view',
-                        'ai.view',
                         'settings.view',
                         'settings.update',
                     ]
@@ -297,7 +293,6 @@ class BusinessSeeder extends Seeder
                         'dashboard.view',
                         'products.view',
                         'inventory.view',
-                        'ai.view',
                         'settings.view',
                         'settings.update',
                     ]
@@ -332,7 +327,6 @@ class BusinessSeeder extends Seeder
                         'orders.view',
                         'orders.update',
                         'products.view',
-                        'ai.view',
                         'settings.view',
                         'settings.update',
                     ]
@@ -353,7 +347,6 @@ class BusinessSeeder extends Seeder
                         'purchases.view',
                         'expenses.view',
                         'inventory.view',
-                        'ai.view',
                         'settings.view',
                     ]
                 ),
