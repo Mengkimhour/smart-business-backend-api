@@ -1,0 +1,36 @@
+# Environment files
+.env.*
+!.env.example
+
+# Dependencies
+/vendor/
+/node_modules/
+
+# Temporary files
+phpunit.xml.bak
+check2.php
+check_permissions.php
+debug_ai.php
+test_permissions.php
+test_permissions2.php
+
+# Backup files
+*.sql
+compose.mysql.backup.yaml
+
+# Logs
+/storage/logs/*
+/storage/framework/cache/*
+/storage/framework/sessions/*
+/storage/framework/views/*
+
+# Laravel generated files
+/bootstrap/cache/*.php
+.phpunit.result.cache
+
+# Backup files
+*.bak
+
+# Uploaded KHQR images
+/storage/app/public/khqr/
+/storage/app/public/khqr-receipts/
