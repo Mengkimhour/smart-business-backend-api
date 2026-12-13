@@ -20,6 +20,6 @@ class DashboardController extends Controller
     public function reports(Request $request, ReportService $service)
     {
         $data = $request->validate(['range' => ['nullable', 'string', 'max:20'], 'from' => ['nullable', 'date'], 'to' => ['nullable', 'date']]);
-        return ApiResponse::success($service->overview($data['range'] ?? 'last30', $data['from'] ?? null, $data['to'] ?? null));
+        return ApiResponse::success($service->overview($request->user()->business_id, $data['range'] ?? 'last30', $data['from'] ?? null, $data['to'] ?? null));
     }
 }
