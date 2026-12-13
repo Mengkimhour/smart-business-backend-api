@@ -15,23 +15,25 @@ class ReportService
 {
     public function __construct(private PeriodService $period) {}
 
-    public function overview(string $range, ?string $from, ?string $to): array
+    public function overview(int $businessId, string $range, ?string $from, ?string $to): array
     {
-        $cacheKey = "reports:overview:{$range}:{$from}:{$to}";
+        $cacheKey = "reports:overview:{$businessId}:{$range}:{$from}:{$to}";
 
         return Cache::remember(
             $cacheKey,
             60,
-            fn () => $this->compute($range, $from, $to)
+            fn () => $this->compute($businessId, $range, $from, $to)
         );
     }
 
-    private function compute(string $range, ?string $from, ?string $to): array
+    private function compute(int $businessId, string $range, ?string $from, ?string $to): array
     {
         $b = $this->period->bounds($range, $from, $to);
 
         // Sales within selected period
-        $sales = Sale::where('sales.status', '!=', 'cancelled')
+        $sales = Sale::withoutGlobalScopes()
+            ->where('sales.business_id', $businessId)
+            ->where('sales.status', '!=', 'cancelled')
             ->whereBetween('sales.created_at', [$b['start'], $b['end']]);
 
         $revenue = (float) (clone $sales)->sum('total');
@@ -48,7 +50,9 @@ class ReportService
             ->value('v');
 
         // Expenses within selected period
-        $expenses = Expense::where('status', '!=', 'rejected')
+        $expenses = Expense::withoutGlobalScopes()
+            ->where('expenses.business_id', $businessId)
+            ->where('status', '!=', 'rejected')
             ->whereBetween('date', [
                 $b['start']->toDateString(),
                 $b['end']->toDateString(),
@@ -75,6 +79,7 @@ class ReportService
             '=',
             'sale_items.sale_id'
         )
+            ->where('sales.business_id', $businessId)
             ->where('sales.status', '!=', 'cancelled')
             ->whereIn('sale_items.sale_id', $saleIds)
             ->selectRaw("
@@ -113,6 +118,12 @@ class ReportService
                 ];
             });
 
+        $inventoryStockSubquery = fn () => DB::table('inventory')
+            ->select('product_id')
+            ->selectRaw('COALESCE(SUM(quantity), 0) AS stock')
+            ->where('business_id', $businessId)
+            ->groupBy('product_id');
+
         return [
             'sales' => [
                 'revenue' => round($revenue, 2),
@@ -150,6 +161,7 @@ class ReportService
                         '=',
                         'sales.customer_id'
                     )
+                    ->where('customers.business_id', $businessId)
                     ->selectRaw("
                         customers.id AS id,
                         customers.name AS name,
@@ -178,12 +190,14 @@ class ReportService
 
             'inventory' => [
                 'stockValue' => round(
-                    (float) Inventory::join(
-                        'products',
-                        'products.id',
-                        '=',
-                        'inventory.product_id'
-                    )
+                    (float) Inventory::withoutGlobalScopes()->where('inventory.business_id', $businessId)
+                        ->join(
+                            'products',
+                            'products.id',
+                            '=',
+                            'inventory.product_id'
+                        )
+                        ->where('products.business_id', $businessId)
                         ->selectRaw(
                             'COALESCE(SUM(inventory.quantity * products.cost_price), 0) AS v'
                         )
@@ -192,12 +206,14 @@ class ReportService
                 ),
 
                 'retailValue' => round(
-                    (float) Inventory::join(
-                        'products',
-                        'products.id',
-                        '=',
-                        'inventory.product_id'
-                    )
+                    (float) Inventory::withoutGlobalScopes()->where('inventory.business_id', $businessId)
+                        ->join(
+                            'products',
+                            'products.id',
+                            '=',
+                            'inventory.product_id'
+                        )
+                        ->where('products.business_id', $businessId)
                         ->selectRaw(
                             'COALESCE(SUM(inventory.quantity * products.selling_price), 0) AS v'
                         )
@@ -205,20 +221,20 @@ class ReportService
                     2
                 ),
 
-                'totalUnits' => (float) Inventory::sum('quantity'),
+                'totalUnits' => (float) Inventory::withoutGlobalScopes()->where('business_id', $businessId)->sum('quantity'),
 
-                'byCategory' => Inventory::join(
-                    'products',
-                    'products.id',
-                    '=',
-                    'inventory.product_id'
-                )
-                    ->leftJoin(
-                        'categories',
-                        'categories.id',
+                'byCategory' => Inventory::withoutGlobalScopes()->where('inventory.business_id', $businessId)
+                    ->join(
+                        'products',
+                        'products.id',
                         '=',
-                        'products.category_id'
+                        'inventory.product_id'
                     )
+                    ->where('products.business_id', $businessId)
+                    ->leftJoin('categories', function ($join) use ($businessId) {
+                        $join->on('categories.id', '=', 'products.category_id')
+                            ->where('categories.business_id', '=', $businessId);
+                    })
                     ->selectRaw("
                         COALESCE(categories.name, 'Other') AS name,
                         SUM(inventory.quantity * products.cost_price) AS value,
@@ -228,11 +244,10 @@ class ReportService
                     ->orderByDesc('value')
                     ->get(),
 
-                'lowStock' => Product::where('products.status', 'active')
+                'lowStock' => Product::withoutGlobalScopes()->where('products.business_id', $businessId)
+                    ->where('products.status', 'active')
                     ->leftJoinSub(
-                        'SELECT product_id, COALESCE(SUM(quantity), 0) AS stock
-                         FROM inventory
-                         GROUP BY product_id',
+                        $inventoryStockSubquery(),
                         'inv',
                         'inv.product_id',
                         '=',
@@ -244,11 +259,10 @@ class ReportService
                     )
                     ->count(),
 
-                'outOfStock' => Product::where('products.status', 'active')
+                'outOfStock' => Product::withoutGlobalScopes()->where('products.business_id', $businessId)
+                    ->where('products.status', 'active')
                     ->leftJoinSub(
-                        'SELECT product_id, COALESCE(SUM(quantity), 0) AS stock
-                         FROM inventory
-                         GROUP BY product_id',
+                        $inventoryStockSubquery(),
                         'inv2',
                         'inv2.product_id',
                         '=',
@@ -278,19 +292,22 @@ class ReportService
 
             'purchases' => [
                 'total' => round(
-                    (float) Purchase::where('status', '!=', 'cancelled')
+                    (float) Purchase::withoutGlobalScopes()->where('purchases.business_id', $businessId)
+                        ->where('status', '!=', 'cancelled')
                         ->whereBetween('created_at', [$b['start'], $b['end']])
                         ->sum('total'),
                     2
                 ),
 
-                'count' => Purchase::whereBetween(
-                    'created_at',
-                    [$b['start'], $b['end']]
-                )->count(),
+                'count' => Purchase::withoutGlobalScopes()->where('business_id', $businessId)
+                    ->whereBetween(
+                        'created_at',
+                        [$b['start'], $b['end']]
+                    )->count(),
             ],
 
             'payments' => DB::table('payments')
+                ->where('business_id', $businessId)
                 ->whereIn(
                     'payable_id',
                     (clone $sales)->select('id')
