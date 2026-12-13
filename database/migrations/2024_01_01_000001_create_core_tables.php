@@ -53,7 +53,7 @@ return new class extends Migration
 
         Schema::create('permissions', function (Blueprint $t) {
             $t->id();
-            $t->string('name', 80)->unique(); // products.create
+            $t->string('name', 80)->unique();
             $t->string('group', 40);
             $t->string('ability', 20);
             $t->timestamps();
@@ -90,18 +90,7 @@ return new class extends Migration
             $t->timestamp('created_at')->nullable();
         });
 
-        if (!Schema::hasTable('personal_access_tokens')) {
-            Schema::create('personal_access_tokens', function (Blueprint $t) {
-                $t->id();
-                $t->morphs('tokenable');
-                $t->string('name');
-                $t->string('token', 64)->unique();
-                $t->text('abilities')->nullable();
-                $t->timestamp('last_used_at')->nullable();
-                $t->timestamp('expires_at')->nullable();
-                $t->timestamps();
-            });
-        }
+        // personal_access_tokens is managed by Laravel Sanctum migration.
 
         Schema::create('currencies', function (Blueprint $t) {
             $t->string('code', 3)->primary();
@@ -120,13 +109,26 @@ return new class extends Migration
             $t->date('effective_date');
             $t->foreignId('created_by')->nullable()->constrained('users')->nullOnDelete();
             $t->timestamps();
-            $t->index(['business_id', 'from_currency', 'to_currency', 'effective_date'], 'exchange_rates_lookup_idx');
+            $t->index(
+                ['business_id', 'from_currency', 'to_currency', 'effective_date'],
+                'exchange_rates_lookup_idx'
+            );
         });
     }
 
     public function down(): void
     {
-        foreach (['exchange_rates', 'currencies', 'personal_access_tokens', 'password_reset_tokens', 'users', 'permission_role', 'permissions', 'roles', 'branches', 'businesses'] as $table) {
+        foreach ([
+            'exchange_rates',
+            'currencies',
+            'password_reset_tokens',
+            'users',
+            'permission_role',
+            'permissions',
+            'roles',
+            'branches',
+            'businesses',
+        ] as $table) {
             Schema::dropIfExists($table);
         }
     }

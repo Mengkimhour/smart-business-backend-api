@@ -14,11 +14,8 @@ return new class extends Migration
             }
         });
 
-        Schema::table('payments', function (Blueprint $t) {
-            if (!Schema::hasIndex('payments', 'payments_payable_type_payable_id_index')) {
-                $t->index(['payable_type', 'payable_id']);
-            }
-        });
+        // payments already has a composite index
+        // from morphs('payable') in the transaction migration.
 
         Schema::table('sales', function (Blueprint $t) {
             $t->index(['business_id', 'status', 'created_at']);
@@ -47,13 +44,10 @@ return new class extends Migration
             $t->dropIndex(['business_id', 'status', 'created_at']);
         });
 
-        Schema::table('payments', function (Blueprint $t) {
-            $t->dropIndex(['payable_type', 'payable_id']);
-            $t->dropIndex('payments_payable_id_index');
-        });
-
         Schema::table('sale_items', function (Blueprint $t) {
-            $t->dropIndex('sale_items_sale_id_index');
+            if (Schema::hasIndex('sale_items', 'sale_items_sale_id_index')) {
+                $t->dropIndex('sale_items_sale_id_index');
+            }
         });
     }
 };
