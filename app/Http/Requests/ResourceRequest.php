@@ -31,7 +31,15 @@ class ResourceRequest extends FormRequest
             'customers' => ['name' => ['required', 'string', 'max:150'], 'email' => ['nullable', 'email'], 'phone' => ['nullable', 'string', 'max:40'], 'address' => ['nullable', 'string', 'max:500'], 'type' => ['sometimes', 'in:retail,wholesale'], 'status' => $status],
             'branches' => ['name' => ['required', 'string', 'max:100'], 'code' => ['required', 'string', 'max:30', Rule::unique('branches', 'code')->where('business_id', $businessId)->ignore($id)], 'address' => ['nullable', 'string', 'max:500'], 'phone' => ['nullable', 'string', 'max:40'], 'manager' => ['nullable', 'string', 'max:100'], 'status' => $status],
             'expenses' => ['category' => ['required', 'string', 'max:40'], 'amount' => ['required', 'numeric', 'gt:0'], 'date' => ['required', 'date'], 'payment_method' => ['sometimes', 'in:cash,card,bank_transfer,qr'], 'status' => ['sometimes', 'in:pending,approved,rejected'], 'note' => ['nullable', 'string', 'max:500'], 'currency' => ['nullable', 'in:USD,KHR'], 'exchange_rate' => ['nullable', 'numeric', 'gt:0']],
-            'users' => ['name' => ['required', 'string', 'max:100'], 'email' => ['required', 'email', Rule::unique('users', 'email')->ignore($id)], 'phone' => ['nullable', 'string', 'max:40'], 'avatar' => ['nullable', 'string', 'max:2000000'], 'role_id' => ['required', 'integer'], 'branch_id' => ['nullable', 'integer'], 'status' => $status, 'password' => [$id ? 'nullable' : 'required', 'string', 'min:6']],
+            'users' => ['name' => ['required', 'string', 'max:100'], 'email' => ['required', 'email', Rule::unique('users', 'email')->ignore($id)], 'phone' => ['nullable', 'string', 'max:40'], 'avatar' => ['nullable', 'string', 'max:2000000'], 'role_id' => [
+                'required',
+                'integer',
+                Rule::exists('roles', 'id')->where('business_id', $businessId),
+            ], 'branch_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('branches', 'id')->where('business_id', $businessId),
+            ], 'status' => $status, 'password' => [$id ? 'nullable' : 'required', 'string', 'min:6']],
             'roles' => ['name' => [$id ? 'sometimes' : 'required', 'string', 'max:60'], 'description' => ['nullable', 'string', 'max:255'], 'permission_ids' => ['sometimes', 'array'], 'permission_ids.*' => ['integer', 'exists:permissions,id']],
             default => [],
         };
