@@ -515,6 +515,28 @@ class ResourceController extends Controller
             );
         }
 
+        // Prevent business admins from assigning privileged roles (I-1 defense-in-depth).
+        if (
+            $resource === 'users'
+            && isset($data['role_id'])
+            && !in_array('*', $request->user()->permissionNames(), true)
+        ) {
+            $targetRole = Role::withoutGlobalScopes()
+                ->whereKey($data['role_id'])
+                ->where('business_id', $request->user()->business_id)
+                ->first();
+
+            if ($targetRole) {
+                $normalizedSlug = str_replace('-', '_', strtolower(trim((string) $targetRole->slug)));
+                if (in_array($normalizedSlug, ['super_admin', 'admin'], true)) {
+                    return ApiResponse::error(
+                        'This role cannot be assigned by business administrators.',
+                        422
+                    );
+                }
+            }
+        }
+
         $model = DB::transaction(function () use (
             $cfg,
             $resource,
@@ -624,6 +646,28 @@ class ResourceController extends Controller
         }
 
         $data = $request->validated();
+
+        // Prevent business admins from assigning privileged roles (I-1 defense-in-depth).
+        if (
+            $resource === 'users'
+            && isset($data['role_id'])
+            && !in_array('*', $request->user()->permissionNames(), true)
+        ) {
+            $targetRole = Role::withoutGlobalScopes()
+                ->whereKey($data['role_id'])
+                ->where('business_id', $request->user()->business_id)
+                ->first();
+
+            if ($targetRole) {
+                $normalizedSlug = str_replace('-', '_', strtolower(trim((string) $targetRole->slug)));
+                if (in_array($normalizedSlug, ['super_admin', 'admin'], true)) {
+                    return ApiResponse::error(
+                        'This role cannot be assigned by business administrators.',
+                        422
+                    );
+                }
+            }
+        }
 
         // Preserve the existing password if no new password is supplied.
         if (
