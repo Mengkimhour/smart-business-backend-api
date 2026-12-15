@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\LoginRequest;
 use App\Models\Role;
 use App\Models\User;
+use App\Services\InvitationService;
 use App\Support\ApiResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -13,7 +14,7 @@ use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\ValidationException;
 
-/** User authentication: login, register, logout, profile, password reset. */
+/** User authentication: login, register, logout, profile, password reset, invitations. */
 class AuthController extends Controller
 {
     public function login(LoginRequest $request)
@@ -63,21 +64,97 @@ class AuthController extends Controller
         return ApiResponse::success(null, 'Password changed');
     }
 
-    public function register(LoginRequest $request)
+    public function createInvitation(Request $request, InvitationService $invitations)
+    {
+        $user = $request->user();
+
+        if (!$user->hasPermission(['invitations.create', 'users.create'])) {
+            return ApiResponse::error('You do not have permission to create invitations.', 403);
+        }
+
+        $data = $request->validate([
+            'email' => ['required', 'email', 'max:255'],
+            'role_id' => ['required', 'integer', 'exists:roles,id'],
+            'expires_in_days' => ['sometimes', 'integer', 'min:1', 'max:30'],
+        ]);
+
+        $result = $invitations->createInvitation(
+            $user->business_id,
+            $data['email'],
+            $data['role_id'],
+            $user->id,
+            $data['expires_in_days'] ?? 7
+        );
+
+        return ApiResponse::success([
+            'invitation' => [
+                'id' => $result['invitation']->id,
+                'email' => $result['invitation']->email,
+                'role' => $result['invitation']->role?->only(['id', 'name', 'slug']),
+                'expires_at' => $result['invitation']->expires_at,
+                'created_at' => $result['invitation']->created_at,
+            ],
+            'token' => $result['plain_token'],
+        ], 'Invitation created', 201);
+    }
+
+    public function listInvitations(Request $request, InvitationService $invitations)
+    {
+        $user = $request->user();
+
+        if (!$user->hasPermission(['invitations.view', 'users.view'])) {
+            return ApiResponse::error('You do not have permission to view invitations.', 403);
+        }
+
+        $invitationsList = $invitations->listInvitations($user->business_id);
+
+        return ApiResponse::success([
+            'invitations' => $invitationsList->map(function ($inv) {
+                return [
+                    'id' => $inv->id,
+                    'email' => $inv->email,
+                    'role' => $inv->role?->only(['id', 'name', 'slug']),
+                    'status' => $inv->accepted_at ? 'accepted' : ($inv->revoked_at ? 'revoked' : ($inv->expires_at->lte(now()) ? 'expired' : 'pending')),
+                    'expires_at' => $inv->expires_at,
+                    'accepted_at' => $inv->accepted_at,
+                    'revoked_at' => $inv->revoked_at,
+                    'invited_by' => $inv->inviter?->only(['id', 'name', 'email']),
+                    'created_at' => $inv->created_at,
+                ];
+            }),
+        ]);
+    }
+
+    public function revokeInvitation(Request $request, InvitationService $invitations, int $id)
+    {
+        $user = $request->user();
+
+        if (!$user->hasPermission(['invitations.delete', 'users.delete'])) {
+            return ApiResponse::error('You do not have permission to revoke invitations.', 403);
+        }
+
+        $invitations->revokeInvitation($id, $user->business_id);
+
+        return ApiResponse::success(null, 'Invitation revoked');
+    }
+
+    public function register(LoginRequest $request, InvitationService $invitations)
     {
         $data = $request->validate([
             'name' => ['required', 'string', 'max:100'],
             'email' => ['required', 'email', 'unique:users,email'],
             'password' => ['required', 'string', 'min:6', 'confirmed'],
+            'invitation_token' => ['required', 'string'],
         ]);
-        $user = User::create([
+
+        $invitation = $invitations->validateToken($data['invitation_token'], $data['email']);
+
+        $user = $invitations->redeemInvitation($invitation, [
             'name' => $data['name'],
             'email' => $data['email'],
             'password' => $data['password'],
-            'business_id' => 1,
-            'role_id' => Role::where('slug', 'sales')->value('id') ?? Role::min('id'),
-            'status' => 'active',
         ]);
+
         $token = $user->createToken('spa', ['*'])->plainTextToken;
         return ApiResponse::success(['token' => $token, 'user' => $this->profile($user->load('role.permissions', 'branch'))], 'Registered', 201);
     }
@@ -110,5 +187,3 @@ class AuthController extends Controller
         ];
     }
 }
-
-

@@ -93,10 +93,22 @@ Route::prefix('v1')->group(function () {
                 [AuthController::class, 'updateProfile']
             );
 
+            Route::post('change-password', [AuthController::class, 'changePassword']);
+
             Route::post(
-                'change-password',
-                [AuthController::class, 'changePassword']
+                'invitations',
+                [AuthController::class, 'createInvitation']
             );
+
+            Route::get(
+                'invitations',
+                [AuthController::class, 'listInvitations']
+            );
+
+            Route::delete(
+                'invitations/{id}',
+                [AuthController::class, 'revokeInvitation']
+            )->whereNumber('id');
         });
 
         Route::get(

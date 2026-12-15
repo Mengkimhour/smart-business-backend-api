@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Models\Role;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -10,7 +11,7 @@ class ResourceRequest extends FormRequest
 {
     public function authorize(): bool { return true; } // permission enforced by route middleware
 
-    public static function rulesFor(string $resource, ?int $id, int $businessId): array
+    public static function rulesFor(string $resource, ?int $id, int $businessId, bool $isSuperAdmin = false): array
     {
         $status = ['sometimes', 'in:active,inactive'];
         return match ($resource) {
@@ -35,6 +36,22 @@ class ResourceRequest extends FormRequest
                 'required',
                 'integer',
                 Rule::exists('roles', 'id')->where('business_id', $businessId),
+                function (string $attribute, mixed $value, \Closure $fail) use ($isSuperAdmin, $businessId) {
+                    if ($isSuperAdmin) {
+                        return;
+                    }
+                    $role = Role::withoutGlobalScopes()
+                        ->whereKey($value)
+                        ->where('business_id', $businessId)
+                        ->first();
+                    if (!$role) {
+                        return;
+                    }
+                    $normalizedSlug = str_replace('-', '_', strtolower(trim((string) $role->slug)));
+                    if (in_array($normalizedSlug, ['super_admin', 'admin'], true)) {
+                        $fail('This role cannot be assigned by business administrators.');
+                    }
+                },
             ], 'branch_id' => [
                 'nullable',
                 'integer',
@@ -47,6 +64,9 @@ class ResourceRequest extends FormRequest
 
     public function rules(): array
     {
-        return static::rulesFor($this->route()->parameter('resource') ?? $this->route()->defaults['resource'] ?? '', $this->route('id') ? (int) $this->route('id') : null, (int) $this->user()->business_id);
+        $user = $this->user();
+        $isSuperAdmin = in_array('*', $user->permissionNames(), true);
+
+        return static::rulesFor($this->route()->parameter('resource') ?? $this->route()->defaults['resource'] ?? '', $this->route('id') ? (int) $this->route('id') : null, (int) $user->business_id, $isSuperAdmin);
     }
 }
