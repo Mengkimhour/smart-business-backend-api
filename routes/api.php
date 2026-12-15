@@ -60,7 +60,8 @@ Route::prefix('v1')->group(function () {
                 [AuthController::class, 'resetPassword']
             );
 
-            Route::get(
+            Route::match(
+                ['get', 'post'],
                 'google/redirect',
                 [GoogleAuthController::class, 'redirect']
             );
