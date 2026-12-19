@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
+use App\Models\GoogleOAuthCode;
 use App\Models\User;
 use App\Services\InvitationService;
 use Illuminate\Http\Request;
@@ -17,6 +18,7 @@ use Laravel\Socialite\Facades\Socialite;
 class GoogleAuthController extends Controller
 {
     private const STATE_TTL_SECONDS = 600;
+    private const CODE_TTL_SECONDS = 120;
     private const STATE_COOKIE = 'google_oauth_nonce';
 
     /**
@@ -158,12 +160,17 @@ class GoogleAuthController extends Controller
             }
 
             $user->load('role.permissions', 'branch');
-            // Sanctum Token
-            $token = $user->createToken('google-auth')->plainTextToken;
+
+            $plainCode = Str::random(64);
+            GoogleOAuthCode::create([
+                'user_id' => $user->id,
+                'code_hash' => hash('sha256', $plainCode),
+                'expires_at' => now()->addSeconds(self::CODE_TTL_SECONDS),
+            ]);
 
             if (!$request->expectsJson() && $request->acceptsHtml()) {
                 $frontendUrl = env('FRONTEND_URL', 'http://localhost:5173');
-                return redirect($frontendUrl . '/#/auth/google/callback?token=' . urlencode($token))
+                return redirect($frontendUrl . '/#/auth/google/callback?code=' . urlencode($plainCode))
                     ->withCookie($this->clearedStateCookie($request));
             }
 
@@ -171,7 +178,7 @@ class GoogleAuthController extends Controller
                 'success' => true,
                 'message' => 'Google login successful',
                 'data' => [
-                    'token' => $token,
+                    'code' => $plainCode,
                     'user' => $user,
                 ],
             ])->withCookie($this->clearedStateCookie($request));
@@ -188,6 +195,65 @@ class GoogleAuthController extends Controller
                 'error' => $e->getMessage(),
             ], 500)->withCookie($this->clearedStateCookie($request));
         }
+    }
+
+    public function exchange(Request $request)
+    {
+        $data = $request->validate([
+            'code' => ['required', 'string', 'max:128'],
+        ]);
+
+        $result = DB::transaction(function () use ($data) {
+            $record = GoogleOAuthCode::query()
+                ->where('code_hash', hash('sha256', $data['code']))
+                ->lockForUpdate()
+                ->first();
+
+            if ($record === null || $record->redeemed_at !== null || $record->expires_at->lte(now())) {
+                return ['status' => 401];
+            }
+
+            $record->forceFill(['redeemed_at' => now()])->save();
+
+            $user = $record->user()->with('role.permissions', 'branch')->first();
+
+            if ($user === null) {
+                return ['status' => 401];
+            }
+
+            if (!$user->isActive()) {
+                return ['status' => 403];
+            }
+
+            $token = $user->createToken('google-auth')->plainTextToken;
+
+            return ['status' => 200, 'token' => $token, 'user' => $user];
+        });
+
+        if ($result['status'] === 401) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Invalid or expired code.',
+                'error' => 'invalid_or_expired_code',
+            ], 401);
+        }
+
+        if ($result['status'] === 403) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Your account is inactive.',
+                'error' => 'account_inactive',
+            ], 403);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Google login successful',
+            'data' => [
+                'token' => $result['token'],
+                'user' => $result['user'],
+            ],
+        ]);
     }
 
     private function consumeState(Request $request): ?array

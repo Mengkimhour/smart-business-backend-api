@@ -70,6 +70,11 @@ Route::prefix('v1')->group(function () {
                 'google/callback',
                 [GoogleAuthController::class, 'callback']
             );
+
+            Route::post(
+                'google/exchange',
+                [GoogleAuthController::class, 'exchange']
+            );
         });
 
     Route::middleware([
