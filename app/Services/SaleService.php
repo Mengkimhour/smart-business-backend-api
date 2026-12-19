@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Models\Branch;
 use App\Models\Customer;
-use App\Models\Payment;
 use App\Models\Product;
 use App\Models\Sale;
 use App\Models\SaleItem;
@@ -19,6 +18,14 @@ class SaleService
         private InventoryService $inventory
     ) {}
 
+    /**
+     * Create a sale and deduct inventory.
+     *
+     * Lock order:
+     * 1. Branch
+     * 2. Products (sorted by ID)
+     * 3. Inventory (through InventoryService)
+     */
     public function checkout(User $user, array $data): Sale
     {
         $business = $user->business;
@@ -28,17 +35,6 @@ class SaleService
         if (!$branchId) {
             throw ValidationException::withMessages([
                 'branch_id' => ['A branch is required.']
-            ]);
-        }
-
-        $branch = Branch::whereKey($branchId)
-            ->where('business_id', $business->id)
-            ->where('status', 'active')
-            ->first();
-
-        if (!$branch) {
-            throw ValidationException::withMessages([
-                'branch_id' => ['Invalid or inactive branch.']
             ]);
         }
 
@@ -85,14 +81,46 @@ class SaleService
             $discountPct,
             $isWholesale
         ) {
+            /*
+             * LOCK ORDER 1: Branch
+             *
+             * Lock the branch before products and inventory.
+             */
+            $branch = Branch::query()
+                ->whereKey($branchId)
+                ->where('business_id', $business->id)
+                ->where('status', 'active')
+                ->lockForUpdate()
+                ->first();
+
+            if (!$branch) {
+                throw ValidationException::withMessages([
+                    'branch_id' => ['Invalid or inactive branch.']
+                ]);
+            }
+
             $subtotal = '0.00';
             $lines = [];
 
-            // Lock products while calculating checkout.
-            $productIds = array_column($data['items'], 'product_id');
+            /*
+             * LOCK ORDER 2: Products
+             *
+             * Sort product IDs to keep deterministic lock ordering.
+             */
+            $productIds = array_values(array_unique(
+                array_map(
+                    'intval',
+                    array_column($data['items'], 'product_id')
+                )
+            ));
 
-            $products = Product::whereIn('id', $productIds)
+            sort($productIds, SORT_NUMERIC);
+
+            $products = Product::query()
+                ->whereIn('id', $productIds)
+                ->where('business_id', $business->id)
                 ->where('status', 'active')
+                ->orderBy('id')
                 ->lockForUpdate()
                 ->get()
                 ->keyBy('id');
