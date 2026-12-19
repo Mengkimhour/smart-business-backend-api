@@ -173,7 +173,19 @@ class AuthController extends Controller
     public function resetPassword(Request $request)
     {
         $request->validate(['token' => ['required'], 'email' => ['required', 'email'], 'password' => ['required', 'confirmed', 'min:6']]);
-        $status = Password::reset($request->only('email', 'password', 'password_confirmation', 'token'), fn (User $user, string $password) => $user->forceFill(['password' => $password])->save());
+
+        $status = Password::reset(
+            $request->only('email', 'password', 'password_confirmation', 'token'),
+            function (User $user, string $password) {
+                $user->forceFill([
+                    'password' => $password,
+                ])->save();
+
+                // Revoke all existing Sanctum tokens after password reset.
+                $user->tokens()->delete();
+            }
+        );
+
         return $status === Password::PASSWORD_RESET ? ApiResponse::success(null, 'Password has been reset.') : ApiResponse::error('This reset link is invalid or has expired.', 422);
     }
 
