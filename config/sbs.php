@@ -23,5 +23,6 @@ return [
         'reports' => ['view', 'export'],
         'settings' => ['view', 'update'],
         'payments' => ['view', 'approve', 'reject'],
+        'invitations' => ['view', 'create', 'delete'],
     ],
 ];
