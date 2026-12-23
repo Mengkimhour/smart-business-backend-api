@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Laravel\Socialite\Facades\Socialite;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Str;
 
 class GoogleAuthController extends Controller
 {
@@ -87,7 +89,9 @@ class GoogleAuthController extends Controller
 
             if (!$request->expectsJson() && $request->acceptsHtml()) {
                 $frontendUrl = env('FRONTEND_URL', 'http://localhost:5173');
-                return redirect($frontendUrl . '/#/auth/google/callback?token=' . urlencode($token));
+                $code = Str::random(64);
+                Cache::put('google_exchange:' . $code, $token, now()->addMinutes(5));
+                return redirect($frontendUrl . '/#/auth/google/callback?code=' . urlencode($code));
             }
 
             return response()->json([
@@ -110,5 +114,28 @@ class GoogleAuthController extends Controller
                 'error' => $e->getMessage(),
             ], 500);
         }
+    }
+
+    public function exchange(Request $request)
+    {
+        $data = $request->validate([
+            'code' => ['required', 'string'],
+        ]);
+
+        $cacheKey = 'google_exchange:' . $data['code'];
+        $token = Cache::pull($cacheKey);
+
+        if (!$token) {
+            return response()->json([
+                'success' => false,
+                'message' => 'This Google login code is invalid or has expired.',
+            ], 422);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Google authentication successful',
+            'data' => ['token' => $token],
+        ]);
     }
 }

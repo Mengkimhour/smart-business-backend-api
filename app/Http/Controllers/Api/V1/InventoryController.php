@@ -201,6 +201,122 @@ class InventoryController extends Controller
         );
     }
 
+    public function transfer(Request $request)
+    {
+        $data = $request->validate([
+            'source_branch_id' => ['required', 'integer', 'min:1', 'different:destination_branch_id'],
+            'destination_branch_id' => ['required', 'integer', 'min:1', 'different:source_branch_id'],
+            'items' => ['required', 'array', 'min:1'],
+            'items.*.product_id' => ['required', 'integer', 'min:1'],
+            'items.*.quantity' => ['required', 'numeric', 'gt:0'],
+            'note' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $source = $this->resolveBranch($request, (int) $data['source_branch_id']);
+        $destination = $this->resolveBranch($request, (int) $data['destination_branch_id']);
+        $reference = 'TRF-' . now()->format('ymdHis') . '-' . substr((string) $request->user()->id, 0, 3);
+
+        DB::transaction(function () use ($data, $source, $destination, $reference, $request) {
+            foreach ($data['items'] as $item) {
+                $product = Product::findOrFail((int) $item['product_id']);
+                $quantity = number_format((float) $item['quantity'], 3, '.', '');
+
+                $this->inventory->move(
+                    $product,
+                    $source->id,
+                    '-' . $quantity,
+                    'out',
+                    'Inventory transfer to ' . $destination->name . ($data['note'] ? ': ' . $data['note'] : ''),
+                    $reference,
+                    $request->user()->id
+                );
+                $this->inventory->move(
+                    $product,
+                    $destination->id,
+                    $quantity,
+                    'in',
+                    'Inventory transfer from ' . $source->name . ($data['note'] ? ': ' . $data['note'] : ''),
+                    $reference,
+                    $request->user()->id
+                );
+            }
+        });
+
+        return ApiResponse::success(
+            $this->transferPayload($reference, $request),
+            'Inventory transfer created',
+            201
+        );
+    }
+
+    public function transfers(Request $request)
+    {
+        $references = InventoryMovement::query()
+            ->where('reference', 'like', 'TRF-%')
+            ->with(['branch:id,name,code', 'product:id,name,sku,image'])
+            ->orderByDesc('created_at')
+            ->get()
+            ->groupBy('reference');
+
+        $data = $references->map(function ($movements, $reference) use ($request) {
+            return $this->transferPayload((string) $reference, $request, $movements);
+        })->values();
+
+        return ApiResponse::success($data);
+    }
+
+    public function transferShow(Request $request, string $id)
+    {
+        $payload = $this->transferPayload($id, $request);
+        if (!$payload) {
+            abort(404, 'Transfer not found');
+        }
+        return ApiResponse::success($payload);
+    }
+
+    private function transferPayload(string $reference, Request $request, ?\Illuminate\Support\Collection $provided = null): ?array
+    {
+        $movements = $provided ?: InventoryMovement::with([
+            'branch:id,name,code',
+            'product:id,name,sku,image',
+        ])
+            ->where('reference', $reference)
+            ->orderBy('id')
+            ->get();
+
+        if ($movements->isEmpty()) {
+            return null;
+        }
+
+        $out = $movements->firstWhere('type', 'out');
+        $in = $movements->firstWhere('type', 'in');
+        $first = $movements->first();
+
+        $items = $movements
+            ->filter(fn ($movement) => $movement->type === 'out')
+            ->map(fn ($movement) => [
+                'product_id' => $movement->product_id,
+                'product_name' => $movement->product?->name,
+                'product_sku' => $movement->product?->sku,
+                'quantity' => (float) $movement->quantity * -1,
+            ])
+            ->values();
+
+        return [
+            'id' => $reference,
+            'reference' => $reference,
+            'source_branch' => $out?->branch ? ['id' => $out->branch->id, 'name' => $out->branch->name, 'code' => $out->branch->code] : null,
+            'destination_branch' => $in?->branch ? ['id' => $in->branch->id, 'name' => $in->branch->name, 'code' => $in->branch->code] : null,
+            'source_branch_id' => $out?->branch_id,
+            'destination_branch_id' => $in?->branch_id,
+            'items' => $items,
+            'note' => $first->reason ? preg_split('/: /', $first->reason, 2)[1] ?? null : null,
+            'status' => 'completed',
+            'date' => $first->created_at,
+            'created_at' => $first->created_at,
+        ];
+    }
+
     /**
      * List products with stock at or below reorder level.
      */
