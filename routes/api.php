@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\V1\{
     AuthController,
     DashboardController,
     InventoryController,
+    InventoryTransferController,
     PaymentController,
     MiscController,
     PosController,
@@ -60,7 +61,8 @@ Route::prefix('v1')->group(function () {
                 [AuthController::class, 'resetPassword']
             );
 
-            Route::get(
+            Route::match(
+                ['get', 'post'],
                 'google/redirect',
                 [GoogleAuthController::class, 'redirect']
             );
@@ -98,10 +100,22 @@ Route::prefix('v1')->group(function () {
                 [AuthController::class, 'updateProfile']
             );
 
+            Route::post('change-password', [AuthController::class, 'changePassword']);
+
             Route::post(
-                'change-password',
-                [AuthController::class, 'changePassword']
+                'invitations',
+                [AuthController::class, 'createInvitation']
             );
+
+            Route::get(
+                'invitations',
+                [AuthController::class, 'listInvitations']
+            );
+
+            Route::delete(
+                'invitations/{id}',
+                [AuthController::class, 'revokeInvitation']
+            )->whereNumber('id');
         });
 
         Route::get(
@@ -283,6 +297,24 @@ Route::prefix('v1')->group(function () {
             'inventory/adjust',
             [InventoryController::class, 'adjust']
         )->middleware('permission:inventory.adjust');
+
+        // Warehouse-to-Warehouse Inventory Transfers
+        Route::get(
+            'inventory/transfers',
+            [InventoryTransferController::class, 'index']
+        )->middleware('permission:inventory.view');
+
+        Route::get(
+            'inventory/transfers/{id}',
+            [InventoryTransferController::class, 'show']
+        )
+            ->middleware('permission:inventory.view')
+            ->whereNumber('id');
+
+        Route::post(
+            'inventory/transfers',
+            [InventoryTransferController::class, 'store']
+        )->middleware('permission:inventory.transfer');
 
         // Payment records are created and managed through POS workflows.
         Route::get(
