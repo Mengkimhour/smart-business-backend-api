@@ -15,7 +15,7 @@ return [
         'sales' => ['view', 'create'],
         'orders' => ['view', 'update', 'delete', 'approve'],
         'purchases' => ['view', 'create', 'update', 'delete', 'approve'],
-        'inventory' => ['view', 'adjust'],
+        'inventory' => ['view', 'adjust', 'transfer'],
         'expenses' => ['view', 'create', 'update', 'delete', 'approve'],
         'users' => ['view', 'create', 'update', 'delete'],
         'roles' => ['view', 'create', 'update', 'delete', 'manage'],

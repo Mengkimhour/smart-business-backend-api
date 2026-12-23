@@ -69,6 +69,11 @@ Route::prefix('v1')->group(function () {
                 'google/callback',
                 [GoogleAuthController::class, 'callback']
             );
+
+            Route::post(
+                'google/exchange',
+                [GoogleAuthController::class, 'exchange']
+            );
         });
 
     Route::middleware([
@@ -258,6 +263,21 @@ Route::prefix('v1')->group(function () {
             'inventory/low-stock',
             [InventoryController::class, 'lowStock']
         )->middleware('permission:inventory.view');
+
+        Route::get(
+            'inventory/transfers',
+            [InventoryController::class, 'transfers']
+        )->middleware('permission:inventory.view');
+
+        Route::get(
+            'inventory/transfers/{id}',
+            [InventoryController::class, 'transferShow']
+        )->middleware('permission:inventory.view');
+
+        Route::post(
+            'inventory/transfers',
+            [InventoryController::class, 'transfer']
+        )->middleware('permission:inventory.transfer');
 
         Route::post(
             'inventory/adjust',
