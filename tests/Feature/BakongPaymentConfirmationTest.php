@@ -574,6 +574,90 @@ class BakongPaymentConfirmationTest extends TestCase
         });
     }
 
+    public function test_expiry_does_not_accept_a_transaction_hash_already_used_by_another_payment(): void
+    {
+        [, $originalSale, $originalPayment] = $this->createExpiredQrPayment();
+        $sharedTransactionHash = 'already-used-bakong-transaction-hash';
+        $originalPaidAt = now()->subMinute();
+
+        $originalPayment->update([
+            'status' => 'paid',
+            'paid_at' => $originalPaidAt,
+            'transaction_hash' => $sharedTransactionHash,
+        ]);
+        $originalSale->update([
+            'status' => 'completed',
+            'payment_status' => 'paid',
+        ]);
+
+        [$business, $secondSale, $secondPayment, $product] =
+            $this->createExpiredQrPayment();
+        $secondStockBeforeExpiry = (float) $product->fresh()->stock;
+        $movementCountBeforeExpiry = InventoryMovement::query()
+            ->where('product_id', $product->id)
+            ->count();
+
+        config([
+            'services.bakong.token' => 'test-token',
+            'services.bakong.base_url' => 'https://sit-api-bakong.nbc.gov.kh',
+        ]);
+
+        $this->app->instance(
+            BakongGateway::class,
+            app(RealBakongGateway::class)
+        );
+
+        Http::fake([
+            '*' => Http::response([
+                'responseCode' => 0,
+                'data' => [
+                    'hash' => $sharedTransactionHash,
+                    'toAccountId' => $business->bakong_account_id,
+                    'currency' => $secondSale->currency,
+                    'amount' => (string) $secondSale->total_in_currency,
+                ],
+            ]),
+        ]);
+
+        $this->assertSame(
+            0,
+            app(BakongPaymentExpiryService::class)->expirePending()
+        );
+
+        $this->assertSame('paid', $originalPayment->fresh()->status);
+        $this->assertSame(
+            $sharedTransactionHash,
+            $originalPayment->fresh()->transaction_hash
+        );
+        $this->assertSame(
+            $originalPaidAt->toDateTimeString(),
+            $originalPayment->fresh()->paid_at->toDateTimeString()
+        );
+        $this->assertSame('completed', $originalSale->fresh()->status);
+        $this->assertSame('paid', $originalSale->fresh()->payment_status);
+
+        $this->assertSame('pending', $secondPayment->fresh()->status);
+        $this->assertNull($secondPayment->fresh()->transaction_hash);
+        $this->assertSame('pending', $secondSale->fresh()->status);
+        $this->assertSame('unpaid', $secondSale->fresh()->payment_status);
+
+        $this->assertSame(
+            $secondStockBeforeExpiry,
+            (float) $product->fresh()->stock
+        );
+        $this->assertSame(
+            $movementCountBeforeExpiry,
+            InventoryMovement::query()
+                ->where('product_id', $product->id)
+                ->count()
+        );
+
+        Http::assertSentCount(1);
+        Http::assertSent(function (\Illuminate\Http\Client\Request $request) use ($secondPayment) {
+            return $request->data() === ['md5' => strtolower($secondPayment->qr_md5)];
+        });
+    }
+
     public function test_unavailable_sit_api_leaves_expired_payment_pending(): void
     {
         [, $sale, $payment, $product, $stockBefore] =
