@@ -9,4 +9,9 @@ return [
         'redirect' => env('GOOGLE_REDIRECT_URI'),
     ],
 
+    'bakong' => [
+        'base_url' => env('BAKONG_BASE_URL','https://sit-api-bakong.nbc.gov.kh'),
+        'token' => env('BAKONG_TOKEN'),
+    ],
+
 ];

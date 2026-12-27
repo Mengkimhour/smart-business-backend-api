@@ -17,20 +17,39 @@ abstract class TestCase extends BaseTestCase
     public function createApplication()
     {
         $app = require __DIR__.'/../bootstrap/app.php';
+
         $app->make(\Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+
         return $app;
     }
 
     protected function setUp(): void
     {
         parent::setUp();
-        $this->seed([PermissionSeeder::class, BusinessSeeder::class, DemoDataSeeder::class]);
+
+        $seeders = [
+            PermissionSeeder::class,
+            BusinessSeeder::class,
+        ];
+
+        if ($this->shouldSeedDemoData()) {
+            $seeders[] = DemoDataSeeder::class;
+        }
+
+        $this->seed($seeders);
+    }
+
+    protected function shouldSeedDemoData(): bool
+    {
+        return true;
     }
 
     protected function actingAsRole(string $email = 'sokha@sbs.com'): User
     {
         $user = User::where('email', $email)->firstOrFail();
+
         Sanctum::actingAs($user, ['*']);
+
         return $user;
     }
 }

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Contracts\BakongGateway;
 use App\Models\Branch;
 use App\Models\Customer;
 use App\Models\Product;
@@ -15,7 +16,8 @@ class SaleService
 {
     public function __construct(
         private CurrencyService $currency,
-        private InventoryService $inventory
+        private InventoryService $inventory,
+        private BakongGateway $bakong
     ) {}
 
     /**
@@ -187,10 +189,13 @@ class SaleService
                 $rate
             );
 
-            // Validate received amount.
             $paymentMethod = $data['payment_method'];
+            $isQrPayment = $paymentMethod === 'qr';
 
-            $received = $data['received'] ?? null;
+            // QR payments must not be treated as received payments.
+            $received = $isQrPayment
+                ? null
+                : ($data['received'] ?? null);
 
             // For old cash checkout requests without received,
             // assume the customer pays the exact amount.
@@ -241,6 +246,10 @@ class SaleService
                 STR_PAD_LEFT
             );
 
+            // QR sales remain pending until payment verification.
+            $saleStatus = $isQrPayment ? 'pending' : 'completed';
+            $salePaymentStatus = $isQrPayment ? 'unpaid' : 'paid';
+
             // Create sale.
             $sale = Sale::create([
                 'business_id' => $business->id,
@@ -262,14 +271,14 @@ class SaleService
                 'exchange_rate' => $rate,
                 'total_in_currency' => $totalInCurrency,
 
-                'status' => 'completed',
-                'payment_status' => 'paid',
+                'status' => $saleStatus,
+                'payment_status' => $salePaymentStatus,
 
                 'idempotency_key' => $data['idempotency_key'] ?? null,
                 'note' => $data['note'] ?? null,
             ]);
 
-            // Create sale items and deduct stock.
+            // Create sale items and deduct stock once.
             foreach ($lines as $line) {
                 SaleItem::create([
                     'sale_id' => $sale->id,
@@ -294,18 +303,43 @@ class SaleService
                 );
             }
 
+            $qr = null;
+
+            if ($isQrPayment) {
+                $qr = $this->bakong->createKhqr(
+                    (string) $totalInCurrency,
+                    $payCurrency,
+                    $number,
+                    $business
+                );
+            }
+
+            // Calculate MD5 from the generated QR string.
+            $qrMd5 = isset($qr['qr_data'])
+                ? md5($qr['qr_data'])
+                : null;
+
             // Create payment linked to this sale.
             $sale->payments()->create([
                 'business_id' => $business->id,
                 'user_id' => $user->id,
                 'method' => $paymentMethod,
+
+                // Store payment amount in the base currency (USD).
                 'amount' => $total,
                 'received' => $received,
                 'change_given' => $change,
                 'currency' => $payCurrency,
                 'exchange_rate' => $rate,
-                'status' => 'paid',
-                'paid_at' => now(),
+
+                'status' => $isQrPayment ? 'pending' : 'paid',
+
+                'qr_data' => $qr['qr_data'] ?? null,
+                'qr_reference' => $qr['qr_reference'] ?? null,
+                'qr_md5' => $qrMd5,
+                'expired_at' => $qr['expires_at'] ?? null,
+
+                'paid_at' => $isQrPayment ? null : now(),
             ]);
 
             return $sale->load(
@@ -338,6 +372,13 @@ class SaleService
             if ($sale->status === 'cancelled') {
                 return $sale->load('items', 'payments');
             }
+
+            // Keep payment locks after the sale lock, matching confirmation
+            // and expiry transactions.
+            $sale->payments()
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
 
             // Reload items and products inside the transaction.
             $items = $sale->items()
@@ -385,6 +426,13 @@ class SaleService
                     })
                     ->update([
                         'status' => 'refunded',
+                    ]);
+            } else {
+                // Cancel pending payments.
+                $sale->payments()
+                    ->where('status', 'pending')
+                    ->update([
+                        'status' => 'cancelled',
                     ]);
             }
 

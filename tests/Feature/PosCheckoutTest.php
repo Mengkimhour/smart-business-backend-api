@@ -37,15 +37,19 @@ class PosCheckoutTest extends TestCase
         $d = $res->json('data');
 
         // Server calculates totals instead of trusting client values.
-        $this->assertSame(1.2, $d['subtotal']);
-        $this->assertSame(0.06, $d['discount']);
-        $this->assertSame(0.11, $d['tax']);
-        $this->assertSame(1.25, $d['total']);
+        $this->assertEquals(1.2, (float) $d['subtotal']);
+        $this->assertEquals(0.06, (float) $d['discount']);
+        $this->assertEquals(0.11, (float) $d['tax']);
+        $this->assertEquals(1.25, (float) $d['total']);
 
         $this->assertSame('KHR', $d['currency']);
         $this->assertEquals(4047.0, $d['exchange_rate']);
         $this->assertEquals(5059.0, $d['total_in_currency']);
-        $this->assertEquals(4941.0, $d['change']);
+
+        $this->assertEquals(
+            4941.0,
+            (float) $d['change']
+        );
 
         $this->assertSame(
             $before - 2,

@@ -2,11 +2,9 @@
 
 namespace Tests\Feature;
 
-use Database\Seeders\BusinessSeeder;
-use Database\Seeders\PermissionSeeder;
-use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
+use App\Models\User;
 use Laravel\Sanctum\Sanctum;
+use Tests\TestCase;
 
 /**
  * Phase 7 — Empty Database API QA.
@@ -15,26 +13,16 @@ use Laravel\Sanctum\Sanctum;
  * NO product/customer/sales data (schema present, no demo rows). Uses RefreshDatabase
  * on the disposable sbs_test DB; production `sbs` is never touched.
  */
-class Phase7EmptyDbTest extends BaseTestCase
+class Phase7EmptyDbTest extends TestCase
 {
-    use RefreshDatabase;
-
-    public function createApplication()
+    protected function shouldSeedDemoData(): bool
     {
-        $app = require __DIR__.'/../../bootstrap/app.php';
-        $app->make(\Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-        return $app;
-    }
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-        $this->seed([PermissionSeeder::class, BusinessSeeder::class]); // NO demo data
+        return false;
     }
 
     public function test_empty_lists_return_zero_totals(): void
     {
-        Sanctum::actingAs(\App\Models\User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
+        Sanctum::actingAs(User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
 
         // Demo-data resources: no rows expected without DemoDataSeeder.
         foreach (['products', 'categories', 'brands', 'suppliers', 'customers', 'expenses', 'orders'] as $res) {
@@ -54,7 +42,7 @@ class Phase7EmptyDbTest extends BaseTestCase
 
     public function test_empty_dashboard_returns_zeroed_kpis(): void
     {
-        Sanctum::actingAs(\App\Models\User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
+        Sanctum::actingAs(User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
         $r = $this->getJson('/api/v1/dashboard?range=last30');
         $r->assertOk()->assertJsonPath('success', true);
         $data = $r->json('data');
@@ -76,7 +64,7 @@ class Phase7EmptyDbTest extends BaseTestCase
 
     public function test_empty_reports_return_zeroed_overview(): void
     {
-        Sanctum::actingAs(\App\Models\User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
+        Sanctum::actingAs(User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
         $r = $this->getJson('/api/v1/reports/overview?range=last90');
         $r->assertOk()->assertJsonPath('success', true);
         $data = $r->json('data');
@@ -87,7 +75,7 @@ class Phase7EmptyDbTest extends BaseTestCase
 
     public function test_empty_auth_me_still_returns_business(): void
     {
-        Sanctum::actingAs(\App\Models\User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
+        Sanctum::actingAs(User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
         $r = $this->getJson('/api/v1/auth/me');
         $r->assertOk();
         $this->assertNotNull($r->json('data.business_id'));

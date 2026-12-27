@@ -22,6 +22,7 @@ return [
         'branches' => ['view', 'create', 'update', 'delete'],
         'reports' => ['view', 'export'],
         'settings' => ['view', 'update'],
+        'bakong' => ['update'],
         'payments' => ['view', 'approve', 'reject'],
         'invitations' => ['view', 'create', 'delete'],
     ],

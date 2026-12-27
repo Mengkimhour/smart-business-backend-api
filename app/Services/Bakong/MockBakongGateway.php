@@ -1,0 +1,78 @@
+<?php
+
+namespace App\Services\Bakong;
+
+use App\Contracts\BakongGateway;
+use App\Models\Business;
+use Illuminate\Support\Str;
+use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
+
+class MockBakongGateway implements BakongGateway
+{
+    public function createKhqr(
+        string $amount,
+        string $currency,
+        string $reference,
+        Business $business,
+    ): array {
+        return [
+            'qr_data' => 'MOCK-KHQR:' . $reference . ':' . Str::uuid(),
+            'qr_reference' => $reference,
+            'amount' => $amount,
+            'currency' => $currency,
+            'status' => 'pending',
+            'expires_at' => now()->addMinutes(5),
+        ];
+    }
+
+    public function checkPayment(string $qrData): array
+    {
+        return [
+            'status' => 'pending',
+            'amount' => null,
+            'currency' => null,
+            'transaction_hash' => null,
+            'paid_at' => null,
+        ];
+    }
+
+    /**
+     * Development/testing only.
+     * Simulates successful payment for the exact expected reference and amount.
+     *
+     * This method is deliberately not part of BakongGateway.
+     */
+    public function simulateSuccessfulPayment(
+        string $qrData,
+        string $expectedReference,
+        string $amount,
+        string $currency,
+    ): array {
+        if (!in_array($currency, ['USD', 'KHR'], true)) {
+            throw new UnprocessableEntityHttpException(
+                'Unsupported payment currency.'
+            );
+        }
+
+        $parts = explode(':', $qrData);
+
+        if (
+            count($parts) !== 3
+            || $parts[0] !== 'MOCK-KHQR'
+            || $parts[1] !== $expectedReference
+            || !Str::isUuid($parts[2])
+        ) {
+            throw new UnprocessableEntityHttpException(
+                'Invalid mock QR payment reference.'
+            );
+        }
+
+        return [
+            'status' => 'paid',
+            'amount' => $amount,
+            'currency' => $currency,
+            'transaction_hash' => 'MOCK-' . Str::uuid(),
+            'paid_at' => now(),
+        ];
+    }
+}
