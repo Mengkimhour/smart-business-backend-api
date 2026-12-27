@@ -63,6 +63,66 @@ class BakongPaymentConfirmationTest extends TestCase
         }
     }
 
+    public function test_testing_environment_always_uses_mock_bakong_gateway(): void
+    {
+        config(['services.bakong.driver' => 'sit']);
+
+        $this->app->forgetInstance(BakongGateway::class);
+
+        $gateway = app(BakongGateway::class);
+
+        $this->assertInstanceOf(
+            MockBakongGateway::class,
+            $gateway
+        );
+    }
+
+    public function test_production_environment_rejects_sit_bakong_driver(): void
+    {
+        $originalEnvironment = $this->app->environment();
+
+        config(['services.bakong.driver' => 'sit']);
+
+        $this->app->forgetInstance(BakongGateway::class);
+
+        try {
+            $this->app['env'] = 'production';
+
+            $this->expectException(\InvalidArgumentException::class);
+            $this->expectExceptionMessage(
+                'Unsupported or disallowed Bakong driver.'
+            );
+
+            app(BakongGateway::class);
+        } finally {
+            $this->app['env'] = $originalEnvironment;
+            $this->app->forgetInstance(BakongGateway::class);
+        }
+    }
+
+    public function test_production_environment_allows_mock_bakong_driver(): void
+    {
+        $originalEnvironment = $this->app->environment();
+
+        config(['services.bakong.driver' => 'mock']);
+
+        $this->app->forgetInstance(BakongGateway::class);
+
+        try {
+            $this->app['env'] = 'production';
+
+            $gateway = app(BakongGateway::class);
+
+            $this->assertInstanceOf(
+                MockBakongGateway::class,
+                $gateway
+            );
+        } finally {
+            $this->app['env'] = $originalEnvironment;
+            $this->app->forgetInstance(BakongGateway::class);
+        }
+    }
+
     public function test_qr_checkout_passes_the_business_merchant_to_the_gateway(): void
     {
         $user = $this->actingAsRole('sokha@sbs.com');
