@@ -14,7 +14,12 @@ class PosController extends Controller
 {
     public function __construct(private SaleService $sales) {}
 
-    /** Process a POS checkout — recomputes totals server-side, updates inventory, records payment. */
+    /**
+     * Process a POS checkout.
+     *
+     * Recomputes totals server-side, updates inventory,
+     * and records payment.
+     */
     public function checkout(CheckoutRequest $request)
     {
         $sale = $this->sales->checkout(
@@ -23,13 +28,18 @@ class PosController extends Controller
         );
 
         return ApiResponse::success(
-            $this->receipt($sale),
-            'Sale completed',
+            $this->receipt($sale, true),
+            $sale->status === 'pending'
+                ? 'QR payment created. Awaiting payment verification.'
+                : 'Sale completed',
             201
         );
     }
 
-    /** List orders with filters: status, payment_status, date range, search. */
+    /**
+     * List orders with filters:
+     * status, payment_status, date range, search.
+     */
     public function index(Request $request)
     {
         $q = Sale::with(
@@ -48,7 +58,12 @@ class PosController extends Controller
             );
         }
 
-        foreach (['status', 'payment_status', 'branch_id', 'customer_id'] as $f) {
+        foreach ([
+            'status',
+            'payment_status',
+            'branch_id',
+            'customer_id',
+        ] as $f) {
             if (($v = $request->query($f)) && $v !== 'all') {
                 $q->where($f, $v);
             }
@@ -111,7 +126,10 @@ class PosController extends Controller
             'payment_status' => ['prohibited'],
         ]);
 
-        $sale = Sale::with('items.product')->findOrFail($id);
+        $sale = Sale::with(
+            'items.product',
+            'payments'
+        )->findOrFail($id);
 
         if (($data['status'] ?? null) === 'cancelled') {
             $sale = $this->sales->cancel(
@@ -119,6 +137,32 @@ class PosController extends Controller
                 $request->user()
             );
         } elseif (isset($data['status'])) {
+            $hasQrPayment = $sale->payments->contains(
+                fn ($payment) => $payment->method === 'qr'
+            );
+
+            $hasVerifiedQrPayment = $sale->payments->contains(
+                fn ($payment) =>
+                    $payment->method === 'qr'
+                    && $payment->status === 'paid'
+                    && $payment->paid_at !== null
+            );
+
+            if (
+                $hasQrPayment
+                && $data['status'] === 'completed'
+                && !(
+                    $sale->payment_status === 'paid'
+                    && $sale->status === 'completed'
+                    && $hasVerifiedQrPayment
+                )
+            ) {
+                abort(
+                    422,
+                    'QR payment must be verified before completing this sale.'
+                );
+            }
+
             $sale->update([
                 'status' => $data['status'],
             ]);
@@ -173,8 +217,16 @@ class PosController extends Controller
         );
     }
 
-    private function receipt(Sale $s): array
-    {
+    /**
+     * Format sale receipt.
+     *
+     * QR data is included only for the initial checkout response
+     * and only while the QR payment is pending.
+     */
+    private function receipt(
+        Sale $s,
+        bool $includeQrData = false
+    ): array {
         $pay = $s->relationLoaded('payments')
             ? $s->payments->first()
             : null;
@@ -212,8 +264,26 @@ class PosController extends Controller
             'total_in_currency' => (float) $s->total_in_currency,
 
             'payment_method' => $pay?->method,
-            'received' => $pay ? (float) $pay->received : null,
-            'change' => $pay ? (float) $pay->change_given : null,
+
+            ...(
+                $includeQrData
+                && $pay?->method === 'qr'
+                && $pay?->status === 'pending'
+                    ? [
+                        'qr_data' => $pay->qr_data,
+                        'qr_reference' => $pay->qr_reference,
+                        'expired_at' => $pay->expired_at,
+                    ]
+                    : []
+            ),
+
+            'received' => $pay
+                ? (float) $pay->received
+                : null,
+
+            'change' => $pay
+                ? (float) $pay->change_given
+                : null,
 
             'status' => $s->status,
             'payment_status' => $s->payment_status,

@@ -100,7 +100,10 @@ Route::prefix('v1')->group(function () {
                 [AuthController::class, 'updateProfile']
             );
 
-            Route::post('change-password', [AuthController::class, 'changePassword']);
+            Route::post(
+                'change-password',
+                [AuthController::class, 'changePassword']
+            );
 
             Route::post(
                 'invitations',
@@ -221,8 +224,7 @@ Route::prefix('v1')->group(function () {
         Route::patch(
             'orders/{id}',
             [PosController::class, 'update']
-        )
-            ->middleware('permission:orders.update')
+        )->middleware('permission:orders.update')
             ->whereNumber('id');
 
         Route::delete(
@@ -328,6 +330,16 @@ Route::prefix('v1')->group(function () {
         )
             ->middleware('permission:payments.view')
             ->whereNumber('id');
+
+        // Development/testing only: simulate mock QR payment confirmation.
+        if (app()->environment(['local', 'testing'])) {
+            Route::post(
+                'payments/{id}/mock-confirm',
+                [PaymentController::class, 'mockConfirm']
+            )
+                ->middleware('permission:payments.approve')
+                ->whereNumber('id');
+        }
 
         Route::get(
             'settings',
