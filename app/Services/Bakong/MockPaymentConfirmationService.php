@@ -131,6 +131,7 @@ class MockPaymentConfirmationService
                 'status' => 'paid',
                 'paid_at' => $result['paid_at'],
                 'reference' => $result['transaction_hash'],
+                'transaction_hash' => $result['transaction_hash'],
             ]);
 
             $sale->update([

@@ -28,6 +28,7 @@ class Payment extends Model
         'currency',
         'exchange_rate',
         'reference',
+        'transaction_hash',
 
         'status',
         'qr_data',

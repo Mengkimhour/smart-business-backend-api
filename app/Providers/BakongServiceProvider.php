@@ -4,7 +4,7 @@ namespace App\Providers;
 
 use App\Contracts\BakongGateway;
 use App\Services\Bakong\MockBakongGateway;
-use App\Services\Bakong\UnavailableBakongGateway;
+use App\Services\Bakong\RealBakongGateway;
 use Illuminate\Support\ServiceProvider;
 use InvalidArgumentException;
 
@@ -25,7 +25,7 @@ class BakongServiceProvider extends ServiceProvider
             }
 
             if ($driver === 'sit' && $app->environment('local')) {
-                return $app->make(UnavailableBakongGateway::class);
+                return $app->make(RealBakongGateway::class);
             }
 
             throw new InvalidArgumentException(

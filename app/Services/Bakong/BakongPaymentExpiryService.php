@@ -2,6 +2,8 @@
 
 namespace App\Services\Bakong;
 
+use App\Contracts\BakongGateway;
+use App\Models\Business;
 use App\Models\Payment;
 use App\Models\Sale;
 use App\Services\InventoryService;
@@ -12,7 +14,10 @@ use Throwable;
 
 class BakongPaymentExpiryService
 {
-    public function __construct(private InventoryService $inventory) {}
+    public function __construct(
+        private InventoryService $inventory,
+        private BakongGateway $bakong
+    ) {}
 
     public function expirePending(): int
     {
@@ -21,6 +26,7 @@ class BakongPaymentExpiryService
             ->where('status', 'pending')
             ->where('payable_type', Sale::class)
             ->whereNotNull('qr_data')
+            ->whereNotNull('qr_md5')
             ->whereNotNull('expired_at')
             ->where('expired_at', '<=', now())
             ->pluck('id');
@@ -29,18 +35,44 @@ class BakongPaymentExpiryService
 
         foreach ($paymentIds as $paymentId) {
             try {
-                $expired = DB::transaction(function () use ($paymentId) {
-                    $paymentCandidate = Payment::withoutGlobalScopes()
-                        ->whereKey($paymentId)
-                        ->first();
+                $paymentCandidate = Payment::withoutGlobalScopes()
+                    ->whereKey($paymentId)
+                    ->first();
 
-                    if (
-                        ! $paymentCandidate
-                        || $paymentCandidate->payable_type !== Sale::class
-                    ) {
-                        return false;
-                    }
+                if (! $paymentCandidate
+                    || $paymentCandidate->payable_type !== Sale::class
+                    || ! is_string($paymentCandidate->qr_data)
+                    || $paymentCandidate->qr_data === ''
+                    || ! is_string($paymentCandidate->qr_md5)
+                    || preg_match('/\A[a-fA-F0-9]{32}\z/', $paymentCandidate->qr_md5) !== 1
+                    || ! hash_equals(
+                        md5($paymentCandidate->qr_data),
+                        strtolower($paymentCandidate->qr_md5)
+                    )) {
+                    continue;
+                }
 
+                $saleCandidate = Sale::withoutGlobalScopes()
+                    ->where('business_id', $paymentCandidate->business_id)
+                    ->whereKey($paymentCandidate->payable_id)
+                    ->first();
+
+                if (! $saleCandidate) {
+                    continue;
+                }
+
+                $verification = $this->bakong->checkPayment($paymentCandidate->qr_md5);
+                $verificationState = $this->verificationState($verification);
+
+                if ($verificationState === 'uncertain') {
+                    continue;
+                }
+
+                $outcome = DB::transaction(function () use (
+                    $paymentCandidate,
+                    $verification,
+                    $verificationState
+                ) {
                     $sale = Sale::withoutGlobalScopes()
                         ->where('business_id', $paymentCandidate->business_id)
                         ->whereKey($paymentCandidate->payable_id)
@@ -48,23 +80,65 @@ class BakongPaymentExpiryService
                         ->first();
 
                     if (! $sale) {
-                        return false;
+                        return null;
                     }
 
                     $payment = Payment::withoutGlobalScopes()
-                        ->whereKey($paymentId)
+                        ->whereKey($paymentCandidate->id)
                         ->lockForUpdate()
                         ->first();
 
-                    if (! $payment) {
-                        return false;
+                    if (! $payment
+                        || $payment->status !== 'pending'
+                        || $payment->method !== 'qr'
+                        || $payment->payable_type !== Sale::class
+                        || (int) $payment->payable_id !== (int) $sale->id
+                        || (int) $payment->business_id !== (int) $sale->business_id
+                        || (int) $sale->business_id !== (int) $paymentCandidate->business_id
+                        || $sale->status !== 'pending'
+                        || $payment->qr_data !== $paymentCandidate->qr_data
+                        || $payment->qr_md5 !== $paymentCandidate->qr_md5
+                        || $payment->expired_at === null
+                        || $payment->expired_at->isFuture()) {
+                        return null;
                     }
 
-                    return $this->expireLocked(
-                        $payment,
-                        $sale,
-                        $payment->user_id
-                    );
+                    if ($verificationState === 'paid') {
+                        $business = Business::query()->find($sale->business_id);
+
+                        if (! $business || ! $this->matchesExpectedPayment(
+                            $verification,
+                            $payment,
+                            $sale,
+                            $business
+                        )) {
+                            return null;
+                        }
+
+                        $transactionHash = $verification['transaction_hash'];
+                        $payment->update([
+                            'status' => 'paid',
+                            'paid_at' => now(),
+                            'reference' => $transactionHash,
+                            'transaction_hash' => $transactionHash,
+                        ]);
+                        $sale->update([
+                            'status' => 'completed',
+                            'payment_status' => 'paid',
+                        ]);
+
+                        return 'paid';
+                    }
+
+                    if ($verificationState === 'not_found') {
+                        return $this->expireLocked(
+                            $payment,
+                            $sale,
+                            $payment->user_id
+                        ) ? 'expired' : null;
+                    }
+
+                    return null;
                 });
             } catch (Throwable $exception) {
                 Log::error('Failed to expire pending Bakong payment.', [
@@ -76,12 +150,69 @@ class BakongPaymentExpiryService
                 continue;
             }
 
-            if ($expired) {
+            if ($outcome === 'expired') {
                 $expiredCount++;
             }
         }
 
         return $expiredCount;
+    }
+
+    private function verificationState(array $verification): string
+    {
+        if (($verification['status'] ?? null) === 'paid_candidate') {
+            return 'paid';
+        }
+
+        if (($verification['status'] ?? null) === 'not_found') {
+            return 'not_found';
+        }
+
+        if ($this->bakong instanceof MockBakongGateway
+            && ($verification['status'] ?? null) === 'pending') {
+            return 'not_found';
+        }
+
+        return 'uncertain';
+    }
+
+    private function matchesExpectedPayment(
+        array $verification,
+        Payment $payment,
+        Sale $sale,
+        Business $business
+    ): bool {
+        $currency = $payment->currency;
+        $decimals = match ($currency) {
+            'KHR' => 0,
+            'USD' => 2,
+            default => null,
+        };
+        $amount = $verification['amount'] ?? null;
+
+        if ($decimals === null
+            || (! is_string($amount) && ! is_int($amount) && ! is_float($amount))) {
+            return false;
+        }
+
+        $amountString = (string) $amount;
+        $fraction = explode('.', $amountString, 2)[1] ?? '';
+
+        return ($verification['response_code'] ?? null) === 0
+            && is_string($verification['transaction_hash'] ?? null)
+            && trim($verification['transaction_hash']) !== ''
+            && is_string($business->bakong_account_id)
+            && $business->bakong_account_id !== ''
+            && ($verification['to_account_id'] ?? null) === $business->bakong_account_id
+            && $currency === $sale->currency
+            && ($verification['currency'] ?? null) === $currency
+            && preg_match('/\A[0-9]+(?:\.[0-9]+)?\z/', $amountString) === 1
+            && strlen(rtrim($fraction, '0')) <= $decimals
+            && bccomp(
+                $amountString,
+                (string) $sale->total_in_currency,
+                $decimals
+            ) === 0;
     }
 
     public function expireLocked(

@@ -13,5 +13,5 @@ interface BakongGateway
         Business $business,
     ): array;
 
-    public function checkPayment(string $qrData): array;
+    public function checkPayment(string $qrMd5): array;
 }
