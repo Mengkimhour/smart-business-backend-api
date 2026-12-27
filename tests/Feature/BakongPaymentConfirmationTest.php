@@ -222,6 +222,100 @@ class BakongPaymentConfirmationTest extends TestCase
         $this->assertSame('12', $khrQr['amount']);
     }
 
+    public function test_real_gateway_rejects_invalid_amounts(): void
+    {
+        config([
+            'services.bakong.token' => 'test-token',
+            'services.bakong.base_url' => 'https://sit-api-bakong.nbc.gov.kh',
+        ]);
+        Http::fake();
+
+        $business = new Business([
+            'bakong_account_id' => 'merchant@bank',
+            'bakong_merchant_name' => 'Merchant Name',
+            'bakong_merchant_city' => 'Phnom Penh',
+        ]);
+        $gateway = app(RealBakongGateway::class);
+        $positiveAmountMessage = 'Bakong amount must be a positive monetary value.';
+
+        foreach ([
+            ['0', 'USD', $positiveAmountMessage],
+            ['-1.00', 'USD', $positiveAmountMessage],
+            ['not-a-number', 'USD', $positiveAmountMessage],
+            ['12.345', 'USD', 'Bakong amount has more than 2 decimal places.'],
+            ['12.5', 'KHR', 'Bakong amount has more than 0 decimal places.'],
+        ] as [$amount, $currency, $expectedMessage]) {
+            $this->assertRealGatewayException(
+                fn () => $gateway->createKhqr(
+                    $amount,
+                    $currency,
+                    'ORD-INVALID',
+                    $business
+                ),
+                \InvalidArgumentException::class,
+                $expectedMessage
+            );
+        }
+
+        Http::assertNothingSent();
+    }
+
+    public function test_real_gateway_rejects_unsupported_currency(): void
+    {
+        config([
+            'services.bakong.token' => 'test-token',
+            'services.bakong.base_url' => 'https://sit-api-bakong.nbc.gov.kh',
+        ]);
+        Http::fake();
+
+        $business = new Business([
+            'bakong_account_id' => 'merchant@bank',
+            'bakong_merchant_name' => 'Merchant Name',
+            'bakong_merchant_city' => 'Phnom Penh',
+        ]);
+
+        $this->assertRealGatewayException(
+            fn () => app(RealBakongGateway::class)->createKhqr(
+                '12.34',
+                'THB',
+                'ORD-UNSUPPORTED',
+                $business
+            ),
+            \InvalidArgumentException::class,
+            'Unsupported Bakong currency.'
+        );
+
+        Http::assertNothingSent();
+    }
+
+    public function test_real_gateway_rejects_incomplete_merchant_settings(): void
+    {
+        config([
+            'services.bakong.token' => 'test-token',
+            'services.bakong.base_url' => 'https://sit-api-bakong.nbc.gov.kh',
+        ]);
+        Http::fake();
+
+        $business = new Business([
+            'bakong_account_id' => 'merchant@bank',
+            'bakong_merchant_name' => 'Merchant Name',
+            'bakong_merchant_city' => '',
+        ]);
+
+        $this->assertRealGatewayException(
+            fn () => app(RealBakongGateway::class)->createKhqr(
+                '12.34',
+                'USD',
+                'ORD-INCOMPLETE',
+                $business
+            ),
+            \RuntimeException::class,
+            'Bakong merchant settings are incomplete.'
+        );
+
+        Http::assertNothingSent();
+    }
+
     public function test_real_gateway_checks_transaction_by_md5_using_the_sit_api(): void
     {
         config([
@@ -1236,5 +1330,22 @@ class BakongPaymentConfirmationTest extends TestCase
         $this->assertSame('pending', $payment->fresh()->status);
         $this->assertSame('pending', $sale->fresh()->status);
         $this->assertSame($stockBefore - 1, (float) $product->fresh()->stock);
+    }
+
+    private function assertRealGatewayException(
+        callable $operation,
+        string $expectedException,
+        string $expectedMessage
+    ): void {
+        try {
+            $operation();
+        } catch (\Throwable $exception) {
+            $this->assertInstanceOf($expectedException, $exception);
+            $this->assertSame($expectedMessage, $exception->getMessage());
+
+            return;
+        }
+
+        $this->fail("Expected {$expectedException} to be thrown.");
     }
 }
