@@ -10,7 +10,8 @@ return [
     ],
 
     'bakong' => [
-        'base_url' => env('BAKONG_BASE_URL','https://sit-api-bakong.nbc.gov.kh'),
+        'driver' => env('BAKONG_DRIVER', 'mock'),
+        'base_url' => env('BAKONG_BASE_URL', 'https://sit-api-bakong.nbc.gov.kh'),
         'token' => env('BAKONG_TOKEN'),
     ],
 
