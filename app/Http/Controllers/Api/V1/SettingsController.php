@@ -145,7 +145,7 @@ class SettingsController extends Controller
                 'sometimes',
                 'nullable',
                 'string',
-                'max:100',
+                'max:32',
             ],
             'bakong_merchant_name' => [
                 'sometimes',
@@ -157,7 +157,7 @@ class SettingsController extends Controller
                 'sometimes',
                 'nullable',
                 'string',
-                'max:25',
+                'max:15',
             ],
 
             'notify_low_stock' => [
