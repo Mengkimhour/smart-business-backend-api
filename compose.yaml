@@ -32,6 +32,25 @@ services:
             postgres:
                 condition: service_healthy
 
+    scheduler:
+        image: sail-8.5/app
+        working_dir: /var/www/html
+        command: php artisan schedule:work
+
+        environment:
+            WWWUSER: '${WWWUSER:-1337}'
+            LARAVEL_SAIL: 1
+
+        volumes:
+            - '.:/var/www/html'
+
+        networks:
+            - sail
+
+        depends_on:
+            postgres:
+                condition: service_healthy
+
     postgres:
         image: 'postgres:16'
 

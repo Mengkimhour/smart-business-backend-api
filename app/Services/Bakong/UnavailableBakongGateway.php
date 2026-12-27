@@ -19,7 +19,7 @@ class UnavailableBakongGateway implements BakongGateway
         );
     }
 
-    public function checkPayment(string $qrData): array
+    public function checkPayment(string $qrMd5): array
     {
         throw new ServiceUnavailableHttpException(
             null, 'Bakong payment verification is not configured.'

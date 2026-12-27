@@ -12,9 +12,14 @@ use App\Models\SaleItem;
 use App\Services\Bakong\BakongPaymentExpiryService;
 use App\Services\Bakong\MockBakongGateway;
 use App\Services\Bakong\MockPaymentConfirmationService;
+use App\Services\Bakong\RealBakongGateway;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use KHQR\BakongKHQR;
 use Tests\TestCase;
 
 class BakongPaymentConfirmationTest extends TestCase
@@ -24,11 +29,12 @@ class BakongPaymentConfirmationTest extends TestCase
         $this->actingAsRole('sokha@sbs.com');
 
         $route = app('router')->getRoutes()->match(
-            \Illuminate\Http\Request::create(
+            Request::create(
                 '/api/v1/payments/1/mock-confirm',
                 'POST'
             )
         );
+
         $this->assertSame(
             'App\Http\Controllers\Api\V1\PaymentController@mockConfirm',
             $route->getActionName()
@@ -37,7 +43,9 @@ class BakongPaymentConfirmationTest extends TestCase
         $confirmation = \Mockery::mock(
             MockPaymentConfirmationService::class
         );
+
         $confirmation->shouldNotReceive('confirm');
+
         $this->app->instance(
             MockPaymentConfirmationService::class,
             $confirmation
@@ -59,6 +67,7 @@ class BakongPaymentConfirmationTest extends TestCase
     {
         $user = $this->actingAsRole('sokha@sbs.com');
         $business = $user->business;
+
         $business->update([
             'bakong_account_id' => 'angkormart@bank',
             'bakong_merchant_name' => 'Angkor Mart',
@@ -66,6 +75,7 @@ class BakongPaymentConfirmationTest extends TestCase
         ]);
 
         $gateway = \Mockery::mock(BakongGateway::class);
+
         $gateway->shouldReceive('createKhqr')
             ->once()
             ->withArgs(function (
@@ -86,8 +96,11 @@ class BakongPaymentConfirmationTest extends TestCase
                 $reference,
                 $merchantBusiness
             ) {
+                $qrData = 'MOCK-KHQR:'.$reference.':'.Str::uuid();
+
                 return [
-                    'qr_data' => 'MOCK-KHQR:' . $reference . ':' . Str::uuid(),
+                    'qr_data' => $qrData,
+                    'md5' => md5($qrData),
                     'qr_reference' => $reference,
                     'amount' => $amount,
                     'currency' => $currency,
@@ -110,6 +123,487 @@ class BakongPaymentConfirmationTest extends TestCase
             'payment_method' => 'qr',
             'currency' => 'USD',
         ])->assertCreated();
+    }
+
+    public function test_real_gateway_generates_an_individual_qr_with_md5_and_expiration(): void
+    {
+        config([
+            'services.bakong.token' => 'test-token',
+            'services.bakong.base_url' => 'https://sit-api-bakong.nbc.gov.kh',
+        ]);
+
+        $business = new Business([
+            'bakong_account_id' => 'merchant@bank',
+            'bakong_merchant_name' => 'Merchant Name',
+            'bakong_merchant_city' => 'Phnom Penh',
+        ]);
+
+        $qr = app(RealBakongGateway::class)
+            ->createKhqr('12.34', 'USD', 'ORD-10001', $business);
+
+        $decoded = BakongKHQR::decode($qr['qr_data']);
+
+        $this->assertSame(0, $decoded->status['code']);
+        $this->assertSame('merchant@bank', $decoded->data['bakongAccountID']);
+        $this->assertSame('840', $decoded->data['transactionCurrency']);
+        $this->assertSame('12.34', $qr['amount']);
+        $this->assertSame('USD', $qr['currency']);
+        $this->assertSame('ORD-10001', $qr['qr_reference']);
+        $this->assertSame(md5($qr['qr_data']), $qr['md5']);
+        $this->assertSame('pending', $qr['status']);
+        $this->assertTrue($qr['expires_at']->isFuture());
+
+        $khrQr = app(RealBakongGateway::class)
+            ->createKhqr('12.00', 'KHR', 'ORD-10002', $business);
+
+        $decodedKhrQr = BakongKHQR::decode($khrQr['qr_data']);
+
+        $this->assertSame('116', $decodedKhrQr->data['transactionCurrency']);
+        $this->assertSame('12', $khrQr['amount']);
+    }
+
+    public function test_real_gateway_checks_transaction_by_md5_using_the_sit_api(): void
+    {
+        config([
+            'services.bakong.token' => 'test-token',
+            'services.bakong.base_url' => 'https://sit-api-bakong.nbc.gov.kh',
+        ]);
+
+        Http::fake([
+            '*' => Http::response([
+                'responseCode' => 0,
+                'data' => [
+                    'hash' => 'sit-transaction-hash',
+                    'toAccountId' => 'merchant@bank',
+                    'currency' => 'USD',
+                    'amount' => '12.34',
+                ],
+            ]),
+        ]);
+
+        $qrMd5 = 'd60f3db96913029a2af979a1662c1e72';
+
+        $result = app(RealBakongGateway::class)
+            ->checkPayment($qrMd5);
+
+        $this->assertSame('paid_candidate', $result['status']);
+        $this->assertSame(0, $result['response_code']);
+        $this->assertSame('sit-transaction-hash', $result['transaction_hash']);
+        $this->assertSame('merchant@bank', $result['to_account_id']);
+        $this->assertSame('USD', $result['currency']);
+        $this->assertSame('12.34', $result['amount']);
+
+        Http::assertSent(function (\Illuminate\Http\Client\Request $request) use ($qrMd5) {
+            return $request->method() === 'POST'
+                && $request->url() === 'https://sit-api-bakong.nbc.gov.kh/v1/check_transaction_by_md5'
+                && $request->hasHeader('Authorization', 'Bearer test-token')
+                && $request->data() === ['md5' => $qrMd5];
+        });
+    }
+
+    public function test_real_gateway_rejects_invalid_md5_without_sending_a_request(): void
+    {
+        config([
+            'services.bakong.token' => 'test-token',
+            'services.bakong.base_url' => 'https://sit-api-bakong.nbc.gov.kh',
+        ]);
+
+        Http::fake();
+
+        $this->assertSame(
+            'uncertain',
+            app(RealBakongGateway::class)->checkPayment('not-an-md5')['status']
+        );
+
+        Http::assertNothingSent();
+    }
+
+    public function test_real_gateway_keeps_http_errors_and_unknown_responses_uncertain(): void
+    {
+        config([
+            'services.bakong.token' => 'test-token',
+            'services.bakong.base_url' => 'https://sit-api-bakong.nbc.gov.kh',
+        ]);
+
+        Http::fake([
+            '*' => Http::sequence()
+                ->push([], 503)
+                ->push([
+                    'responseCode' => 1,
+                    'errorCode' => 999,
+                    'responseMessage' => 'Unknown error',
+                    'data' => null,
+                ])
+                ->push([
+                    'responseCode' => 1,
+                    'errorCode' => 1,
+                    'responseMessage' => 'Transaction could not be found. Please check and try again.',
+                ])
+                ->push([
+                    'responseCode' => 1,
+                    'errorCode' => 1,
+                    'responseMessage' => 'Transaction could not be found. Please check and try again.',
+                    'data' => null,
+                    'status' => 'NOT_FOUND',
+                ])
+                ->push([
+                    'responseCode' => 0,
+                    'errorCode' => null,
+                    'responseMessage' => 'Success',
+                    'data' => ['unexpected' => true],
+                ]),
+        ]);
+
+        $gateway = app(RealBakongGateway::class);
+        $qrMd5 = 'd60f3db96913029a2af979a1662c1e72';
+
+        for ($attempt = 0; $attempt < 5; $attempt++) {
+            $this->assertSame(
+                'uncertain',
+                $gateway->checkPayment($qrMd5)['status']
+            );
+        }
+
+        Http::assertSentCount(5);
+    }
+
+    public function test_real_gateway_classifies_only_the_documented_not_found_response(): void
+    {
+        config([
+            'services.bakong.token' => 'test-token',
+            'services.bakong.base_url' => 'https://sit-api-bakong.nbc.gov.kh',
+        ]);
+
+        Http::fake([
+            '*' => Http::response([
+                'responseCode' => 1,
+                'errorCode' => 1,
+                'responseMessage' => 'Transaction could not be found. Please check and try again.',
+                'data' => null,
+            ]),
+        ]);
+
+        $result = app(RealBakongGateway::class)
+            ->checkPayment('d60f3db96913029a2af979a1662c1e72');
+
+        $this->assertSame('not_found', $result['status']);
+        $this->assertSame(1, $result['response_code']);
+        $this->assertSame(1, $result['error_code']);
+    }
+
+    public function test_real_gateway_does_not_treat_http_200_without_response_code_as_paid(): void
+    {
+        config([
+            'services.bakong.token' => 'test-token',
+            'services.bakong.base_url' => 'https://sit-api-bakong.nbc.gov.kh',
+        ]);
+
+        Http::fake([
+            '*' => Http::sequence()
+                ->push([
+                    'responseMessage' => 'Success',
+                    'data' => [
+                        'hash' => 'sit-transaction-hash',
+                        'toAccountId' => 'merchant@bank',
+                        'currency' => 'USD',
+                        'amount' => '12.34',
+                    ],
+                ])
+                ->push([
+                    'responseCode' => 0,
+                    'errorCode' => 1,
+                    'data' => [
+                        'hash' => 'sit-transaction-hash',
+                        'toAccountId' => 'merchant@bank',
+                        'currency' => 'USD',
+                        'amount' => '12.34',
+                    ],
+                ]),
+        ]);
+
+        $gateway = app(RealBakongGateway::class);
+
+        $this->assertSame(
+            'uncertain',
+            $gateway->checkPayment('d60f3db96913029a2af979a1662c1e72')['status']
+        );
+
+        $this->assertSame(
+            'uncertain',
+            $gateway->checkPayment('d60f3db96913029a2af979a1662c1e72')['status']
+        );
+
+        Http::assertSentCount(2);
+    }
+
+    public function test_expiry_verifies_real_payment_details_before_completing_sale(): void
+    {
+        [$business, $sale, $payment, $product, $stockBefore] =
+            $this->createExpiredQrPayment();
+
+        config([
+            'services.bakong.token' => 'test-token',
+            'services.bakong.base_url' => 'https://sit-api-bakong.nbc.gov.kh',
+        ]);
+
+        $this->app->instance(
+            BakongGateway::class,
+            app(RealBakongGateway::class)
+        );
+
+        $validData = [
+            'hash' => 'sit-transaction-hash',
+            'toAccountId' => $business->bakong_account_id,
+            'currency' => $sale->currency,
+            'amount' => (string) $sale->total_in_currency,
+        ];
+
+        $sequence = Http::sequence()
+            ->push([
+                'responseCode' => 0,
+                'data' => array_merge($validData, [
+                    'toAccountId' => 'another@bank',
+                ]),
+            ])
+            ->push([
+                'responseCode' => 0,
+                'data' => array_merge($validData, [
+                    'currency' => 'KHR',
+                ]),
+            ])
+            ->push([
+                'responseCode' => 0,
+                'data' => array_merge($validData, [
+                    'amount' => '0.01',
+                ]),
+            ])
+            ->push([
+                'responseCode' => 0,
+                'data' => $validData,
+            ]);
+
+        Http::fake(['*' => $sequence]);
+
+        for ($attempt = 0; $attempt < 3; $attempt++) {
+            $this->assertSame(
+                0,
+                app(BakongPaymentExpiryService::class)->expirePending()
+            );
+
+            $this->assertSame('pending', $payment->fresh()->status);
+            $this->assertSame('pending', $sale->fresh()->status);
+
+            $this->assertSame(
+                $stockBefore - 1,
+                (float) $product->fresh()->stock
+            );
+        }
+
+        $this->assertSame(
+            0,
+            app(BakongPaymentExpiryService::class)->expirePending()
+        );
+
+        $this->assertSame('paid', $payment->fresh()->status);
+        $this->assertSame('sit-transaction-hash', $payment->fresh()->transaction_hash);
+        $this->assertSame('completed', $sale->fresh()->status);
+        $this->assertSame('paid', $sale->fresh()->payment_status);
+
+        $this->assertSame(
+            $stockBefore - 1,
+            (float) $product->fresh()->stock
+        );
+
+        Http::assertSentCount(4);
+        Http::assertSent(function (\Illuminate\Http\Client\Request $request) use ($payment) {
+            return $request->data() === ['md5' => strtolower($payment->qr_md5)];
+        });
+    }
+
+    public function test_unavailable_sit_api_leaves_expired_payment_pending(): void
+    {
+        [, $sale, $payment, $product, $stockBefore] =
+            $this->createExpiredQrPayment();
+
+        config([
+            'services.bakong.token' => 'test-token',
+            'services.bakong.base_url' => 'https://sit-api-bakong.nbc.gov.kh',
+        ]);
+
+        $this->app->instance(
+            BakongGateway::class,
+            app(RealBakongGateway::class)
+        );
+
+        Http::fake([
+            '*' => Http::response([], 503),
+        ]);
+
+        $this->assertSame(
+            0,
+            app(BakongPaymentExpiryService::class)->expirePending()
+        );
+
+        $this->assertSame('pending', $payment->fresh()->status);
+        $this->assertSame('pending', $sale->fresh()->status);
+        $this->assertSame($stockBefore - 1, (float) $product->fresh()->stock);
+
+        Http::assertSentCount(1);
+    }
+
+    public function test_documented_not_found_response_expires_payment_and_restores_inventory(): void
+    {
+        [, $sale, $payment, $product, $stockBefore] =
+            $this->createExpiredQrPayment();
+
+        config([
+            'services.bakong.token' => 'test-token',
+            'services.bakong.base_url' => 'https://sit-api-bakong.nbc.gov.kh',
+        ]);
+
+        $this->app->instance(
+            BakongGateway::class,
+            app(RealBakongGateway::class)
+        );
+
+        Http::fake([
+            '*' => Http::response([
+                'responseCode' => 1,
+                'errorCode' => 1,
+                'responseMessage' => 'Transaction could not be found. Please check and try again.',
+                'data' => null,
+            ]),
+        ]);
+
+        $this->assertSame(
+            1,
+            app(BakongPaymentExpiryService::class)->expirePending()
+        );
+
+        $this->assertSame('expired', $payment->fresh()->status);
+        $this->assertSame('cancelled', $sale->fresh()->status);
+        $this->assertSame($stockBefore, (float) $product->fresh()->stock);
+
+        Http::assertSent(function (\Illuminate\Http\Client\Request $request) use ($payment) {
+            return $request->data() === ['md5' => strtolower($payment->qr_md5)];
+        });
+    }
+
+    public function test_mismatched_qr_payload_and_stored_md5_are_not_sent_to_bakong(): void
+    {
+        [, $sale, $payment, $product, $stockBefore] =
+            $this->createExpiredQrPayment();
+
+        $payment->update(['qr_data' => 'changed-qr-payload']);
+
+        config([
+            'services.bakong.token' => 'test-token',
+            'services.bakong.base_url' => 'https://sit-api-bakong.nbc.gov.kh',
+        ]);
+
+        $this->app->instance(
+            BakongGateway::class,
+            app(RealBakongGateway::class)
+        );
+
+        Http::fake();
+
+        $this->assertSame(
+            0,
+            app(BakongPaymentExpiryService::class)->expirePending()
+        );
+
+        $this->assertSame('pending', $payment->fresh()->status);
+        $this->assertSame('pending', $sale->fresh()->status);
+        $this->assertSame($stockBefore - 1, (float) $product->fresh()->stock);
+
+        Http::assertNothingSent();
+    }
+
+    public function test_changed_qr_payload_during_verification_prevents_stale_result_updates(): void
+    {
+        $this->assertStaleQrVerificationDoesNotUpdatePayment('qr_data');
+    }
+
+    public function test_changed_qr_md5_during_verification_prevents_stale_result_updates(): void
+    {
+        $this->assertStaleQrVerificationDoesNotUpdatePayment('qr_md5');
+    }
+
+    public function test_khr_real_payment_uses_zero_decimal_amount_comparison(): void
+    {
+        [$business, $sale, $payment] = $this->createExpiredQrPayment('KHR');
+
+        config([
+            'services.bakong.token' => 'test-token',
+            'services.bakong.base_url' => 'https://sit-api-bakong.nbc.gov.kh',
+        ]);
+
+        $this->app->instance(
+            BakongGateway::class,
+            app(RealBakongGateway::class)
+        );
+
+        Http::fake([
+            '*' => Http::response([
+                'responseCode' => 0,
+                'data' => [
+                    'hash' => 'sit-khr-transaction-hash',
+                    'toAccountId' => $business->bakong_account_id,
+                    'currency' => 'KHR',
+                    'amount' => (string) $sale->total_in_currency,
+                ],
+            ]),
+        ]);
+
+        $this->assertSame(
+            0,
+            app(BakongPaymentExpiryService::class)->expirePending()
+        );
+
+        $this->assertSame('paid', $payment->fresh()->status);
+    }
+
+    public function test_sit_connection_failure_leaves_expired_payment_pending(): void
+    {
+        [, $sale, $payment, $product, $stockBefore] =
+            $this->createExpiredQrPayment();
+
+        config([
+            'services.bakong.token' => 'test-token',
+            'services.bakong.base_url' => 'https://sit-api-bakong.nbc.gov.kh',
+        ]);
+
+        $this->app->instance(
+            BakongGateway::class,
+            app(RealBakongGateway::class)
+        );
+
+        $requestAttempts = 0;
+
+        Http::fake(function (
+            \Illuminate\Http\Client\Request $request
+        ) use (&$requestAttempts) {
+            $requestAttempts++;
+
+            throw new ConnectionException(
+                'Simulated network failure.'
+            );
+        });
+
+        $this->assertSame(
+            0,
+            app(BakongPaymentExpiryService::class)->expirePending()
+        );
+
+        $this->assertSame(1, $requestAttempts);
+        $this->assertSame('pending', $payment->fresh()->status);
+        $this->assertSame('pending', $sale->fresh()->status);
+
+        $this->assertSame(
+            $stockBefore - 1,
+            (float) $product->fresh()->stock
+        );
     }
 
     /**
@@ -151,10 +645,12 @@ class BakongPaymentConfirmationTest extends TestCase
 
         // Verify QR MD5 hash generation and storage.
         $this->assertNotNull($payment->qr_md5);
+
         $this->assertSame(
             md5($payment->qr_data),
             $payment->qr_md5
         );
+
         $this->assertSame(32, strlen($payment->qr_md5));
 
         // Stock is reserved during checkout.
@@ -214,10 +710,12 @@ class BakongPaymentConfirmationTest extends TestCase
 
         // Verify QR MD5 hash.
         $this->assertNotNull($payment->qr_md5);
+
         $this->assertSame(
             md5($payment->qr_data),
             $payment->qr_md5
         );
+
         $this->assertSame(32, strlen($payment->qr_md5));
 
         $url = "/api/v1/payments/{$payment->id}/mock-confirm";
@@ -243,6 +741,7 @@ class BakongPaymentConfirmationTest extends TestCase
         $this->actingAsRole('sokha@sbs.com');
 
         $product = Product::where('sku', 'SKU-1004')->firstOrFail();
+
         $checkout = $this->postJson('/api/v1/pos/checkout', [
             'items' => [
                 [
@@ -253,6 +752,7 @@ class BakongPaymentConfirmationTest extends TestCase
             'payment_method' => 'qr',
             'currency' => 'KHR',
         ]);
+
         $checkout->assertCreated();
 
         $sale = Sale::findOrFail($checkout->json('data.id'));
@@ -263,6 +763,7 @@ class BakongPaymentConfirmationTest extends TestCase
         $this->assertNotSame((string) $payment->amount, $expectedAmount);
 
         $gateway = \Mockery::mock(MockBakongGateway::class);
+
         $gateway->shouldReceive('simulateSuccessfulPayment')
             ->once()
             ->with(
@@ -278,6 +779,7 @@ class BakongPaymentConfirmationTest extends TestCase
                 'transaction_hash' => 'MOCK-test-transaction',
                 'paid_at' => now(),
             ]);
+
         $this->app->instance(MockBakongGateway::class, $gateway);
 
         $this->postJson(
@@ -292,6 +794,7 @@ class BakongPaymentConfirmationTest extends TestCase
         $this->actingAsRole('sokha@sbs.com');
 
         $product = Product::where('sku', 'SKU-1004')->firstOrFail();
+
         $checkout = $this->postJson('/api/v1/pos/checkout', [
             'items' => [
                 [
@@ -302,12 +805,14 @@ class BakongPaymentConfirmationTest extends TestCase
             'payment_method' => 'qr',
             'currency' => 'USD',
         ]);
+
         $checkout->assertCreated();
 
         $sale = Sale::findOrFail($checkout->json('data.id'));
         $payment = $sale->payments()->firstOrFail();
 
         $gateway = \Mockery::mock(MockBakongGateway::class);
+
         $gateway->shouldReceive('simulateSuccessfulPayment')
             ->once()
             ->andReturn([
@@ -317,6 +822,7 @@ class BakongPaymentConfirmationTest extends TestCase
                 'transaction_hash' => 'MOCK-invalid-amount',
                 'paid_at' => now(),
             ]);
+
         $this->app->instance(MockBakongGateway::class, $gateway);
 
         $this->postJson(
@@ -354,10 +860,12 @@ class BakongPaymentConfirmationTest extends TestCase
 
         // Verify QR MD5 hash.
         $this->assertNotNull($payment->qr_md5);
+
         $this->assertSame(
             md5($payment->qr_data),
             $payment->qr_md5
         );
+
         $this->assertSame(32, strlen($payment->qr_md5));
 
         // Simulate an expired QR code.
@@ -405,23 +913,28 @@ class BakongPaymentConfirmationTest extends TestCase
             ],
             'payment_method' => 'qr',
         ]);
+
         $checkout->assertCreated();
 
         $sale = Sale::findOrFail($checkout->json('data.id'));
         $payment = $sale->payments()->firstOrFail();
+
         $payment->update([
             'expired_at' => now()->subMinute(),
         ]);
 
         $this->assertSame(0, Artisan::call('bakong:expire-pending'));
+
         $this->assertSame('expired', $payment->fresh()->status);
         $this->assertSame('cancelled', $sale->fresh()->status);
+
         $this->assertSame(
             $before,
             (float) Product::find($product->id)->stock
         );
 
         Artisan::call('bakong:expire-pending');
+
         $this->assertSame(
             $before,
             (float) Product::find($product->id)->stock
@@ -436,6 +949,7 @@ class BakongPaymentConfirmationTest extends TestCase
         $products = Product::whereIn('sku', ['SKU-1004', 'SKU-1005'])
             ->orderBy('id')
             ->get();
+
         $this->assertCount(2, $products);
 
         $stockBeforeCheckout = $products->mapWithKeys(
@@ -451,29 +965,37 @@ class BakongPaymentConfirmationTest extends TestCase
             ])->all(),
             'payment_method' => 'qr',
         ]);
+
         $checkout->assertCreated();
 
         $sale = Sale::findOrFail($checkout->json('data.id'));
         $payment = $sale->payments()->firstOrFail();
+
         $saleItems = SaleItem::query()
             ->where('sale_id', $sale->id)
             ->orderBy('id')
             ->get();
+
         $firstProductId = $saleItems[0]->product_id;
         $lastItem = $saleItems->last();
         $lastProduct = Product::findOrFail($lastItem->product_id);
+
         $firstProductStockAfterCheckout = Product::findOrFail($firstProductId)->stock;
+
         $this->assertSame(
             $stockBeforeCheckout[$firstProductId] - 1,
             (float) $firstProductStockAfterCheckout
         );
+
         $lastProduct->delete();
+
         $payment->update([
             'expired_at' => now()->subMinute(),
         ]);
 
         $healthyProduct = Product::findOrFail($firstProductId);
         $healthyStockBeforeCheckout = (float) $healthyProduct->stock;
+
         $healthyCheckout = $this->postJson('/api/v1/pos/checkout', [
             'items' => [
                 [
@@ -483,10 +1005,12 @@ class BakongPaymentConfirmationTest extends TestCase
             ],
             'payment_method' => 'qr',
         ]);
+
         $healthyCheckout->assertCreated();
 
         $healthySale = Sale::findOrFail($healthyCheckout->json('data.id'));
         $healthyPayment = $healthySale->payments()->firstOrFail();
+
         $healthyPayment->update([
             'expired_at' => now()->subMinute(),
         ]);
@@ -502,16 +1026,20 @@ class BakongPaymentConfirmationTest extends TestCase
 
         $this->assertSame('pending', $payment->fresh()->status);
         $this->assertSame('pending', $sale->fresh()->status);
+
         $this->assertSame(
             (float) $firstProductStockAfterCheckout,
             (float) Product::findOrFail($firstProductId)->stock
         );
+
         $this->assertSame('expired', $healthyPayment->fresh()->status);
         $this->assertSame('cancelled', $healthySale->fresh()->status);
+
         $this->assertSame(
             $healthyStockBeforeCheckout,
             (float) Product::findOrFail($firstProductId)->stock
         );
+
         $this->assertSame(
             $movementCountBeforeExpiry + 1,
             InventoryMovement::query()
@@ -566,5 +1094,87 @@ class BakongPaymentConfirmationTest extends TestCase
 
         $this->assertSame('paid', $payment->fresh()->status);
         $this->assertSame('completed', $sale->fresh()->status);
+    }
+
+    private function createExpiredQrPayment(string $currency = 'USD'): array
+    {
+        $user = $this->actingAsRole('sokha@sbs.com');
+        $business = $user->business;
+
+        $business->update([
+            'bakong_account_id' => 'merchant@bank',
+            'bakong_merchant_name' => 'Merchant Name',
+            'bakong_merchant_city' => 'Phnom Penh',
+        ]);
+
+        $product = Product::where('sku', 'SKU-1004')->firstOrFail();
+        $stockBefore = (float) $product->stock;
+
+        $checkout = $this->postJson('/api/v1/pos/checkout', [
+            'items' => [
+                [
+                    'product_id' => $product->id,
+                    'qty' => 1,
+                ],
+            ],
+            'payment_method' => 'qr',
+            'currency' => $currency,
+        ]);
+
+        $checkout->assertCreated();
+
+        $sale = Sale::findOrFail($checkout->json('data.id'));
+        $payment = $sale->payments()->firstOrFail();
+
+        $payment->update([
+            'expired_at' => now()->subMinute(),
+        ]);
+
+        return [$business, $sale, $payment, $product, $stockBefore];
+    }
+
+    private function assertStaleQrVerificationDoesNotUpdatePayment(string $changedField): void
+    {
+        [$business, $sale, $payment, $product, $stockBefore] =
+            $this->createExpiredQrPayment();
+
+        $storedQrMd5 = $payment->qr_md5;
+        $changedValue = $changedField === 'qr_data'
+            ? 'changed-qr-payload'
+            : str_repeat('a', 32);
+
+        $gateway = \Mockery::mock(BakongGateway::class);
+        $gateway->shouldReceive('checkPayment')
+            ->once()
+            ->with($storedQrMd5)
+            ->andReturnUsing(function () use (
+                $payment,
+                $changedField,
+                $changedValue,
+                $business,
+                $sale
+            ) {
+                $payment->update([$changedField => $changedValue]);
+
+                return [
+                    'status' => 'paid_candidate',
+                    'response_code' => 0,
+                    'transaction_hash' => 'stale-transaction-hash',
+                    'to_account_id' => $business->bakong_account_id,
+                    'currency' => $sale->currency,
+                    'amount' => (string) $sale->total_in_currency,
+                ];
+            });
+
+        $this->app->instance(BakongGateway::class, $gateway);
+
+        $this->assertSame(
+            0,
+            app(BakongPaymentExpiryService::class)->expirePending()
+        );
+
+        $this->assertSame('pending', $payment->fresh()->status);
+        $this->assertSame('pending', $sale->fresh()->status);
+        $this->assertSame($stockBefore - 1, (float) $product->fresh()->stock);
     }
 }

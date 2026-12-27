@@ -314,10 +314,8 @@ class SaleService
                 );
             }
 
-            // Calculate MD5 from the generated QR string.
-            $qrMd5 = isset($qr['qr_data'])
-                ? md5($qr['qr_data'])
-                : null;
+            // Use the MD5 returned by the KHQR gateway.
+            $qrMd5 = $qr['md5'] ?? null;
 
             // Create payment linked to this sale.
             $sale->payments()->create([

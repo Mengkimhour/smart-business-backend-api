@@ -15,8 +15,11 @@ class MockBakongGateway implements BakongGateway
         string $reference,
         Business $business,
     ): array {
+        $qrData = 'MOCK-KHQR:'.$reference.':'.Str::uuid();
+
         return [
-            'qr_data' => 'MOCK-KHQR:' . $reference . ':' . Str::uuid(),
+            'qr_data' => $qrData,
+            'md5' => md5($qrData),
             'qr_reference' => $reference,
             'amount' => $amount,
             'currency' => $currency,
@@ -25,7 +28,7 @@ class MockBakongGateway implements BakongGateway
         ];
     }
 
-    public function checkPayment(string $qrData): array
+    public function checkPayment(string $qrMd5): array
     {
         return [
             'status' => 'pending',
@@ -48,7 +51,7 @@ class MockBakongGateway implements BakongGateway
         string $amount,
         string $currency,
     ): array {
-        if (!in_array($currency, ['USD', 'KHR'], true)) {
+        if (! in_array($currency, ['USD', 'KHR'], true)) {
             throw new UnprocessableEntityHttpException(
                 'Unsupported payment currency.'
             );
@@ -60,7 +63,7 @@ class MockBakongGateway implements BakongGateway
             count($parts) !== 3
             || $parts[0] !== 'MOCK-KHQR'
             || $parts[1] !== $expectedReference
-            || !Str::isUuid($parts[2])
+            || ! Str::isUuid($parts[2])
         ) {
             throw new UnprocessableEntityHttpException(
                 'Invalid mock QR payment reference.'
@@ -71,7 +74,7 @@ class MockBakongGateway implements BakongGateway
             'status' => 'paid',
             'amount' => $amount,
             'currency' => $currency,
-            'transaction_hash' => 'MOCK-' . Str::uuid(),
+            'transaction_hash' => 'MOCK-'.Str::uuid(),
             'paid_at' => now(),
         ];
     }

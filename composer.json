@@ -5,6 +5,7 @@
   "require": {
     "php": "^8.2",
     "dedoc/scramble": "^0.13.42",
+    "fidele007/bakong-khqr-php": "1.2.0",
     "guzzlehttp/guzzle": "^7.2",
     "laravel/framework": "^10.10",
     "laravel/sanctum": "^3.3",
