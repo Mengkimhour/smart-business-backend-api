@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Contracts\BakongGateway;
 use App\Models\Branch;
+use App\Models\Business;
 use App\Models\Customer;
 use App\Models\Product;
 use App\Models\Sale;
@@ -25,9 +26,10 @@ class SaleService
      * Create a sale and deduct inventory.
      *
      * Lock order:
-     * 1. Branch
-     * 2. Products (sorted by ID)
-     * 3. Inventory (through InventoryService)
+     * 1. Business
+     * 2. Branch
+     * 3. Products (sorted by ID)
+     * 4. Inventory (through InventoryService)
      */
     public function checkout(User $user, array $data): Sale
     {
@@ -85,7 +87,18 @@ class SaleService
             $isWholesale
         ) {
             /*
-             * LOCK ORDER 1: Branch
+             * LOCK ORDER 1: Business
+             *
+             * Serialize sale-number generation across all branches
+             * belonging to the same business.
+             */
+            Business::query()
+                ->whereKey($business->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            /*
+             * LOCK ORDER 2: Branch
              *
              * Lock the branch before products and inventory.
              */
@@ -106,7 +119,7 @@ class SaleService
             $lines = [];
 
             /*
-             * LOCK ORDER 2: Products
+             * LOCK ORDER 3: Products
              *
              * Sort product IDs to keep deterministic lock ordering.
              */
