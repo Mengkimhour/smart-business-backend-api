@@ -9,6 +9,7 @@ use App\Models\Product;
 use App\Models\Sale;
 use App\Models\SaleItem;
 use App\Models\User;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -72,7 +73,7 @@ class SaleService
 
         $isWholesale = ($data['mode'] ?? 'standard') === 'wholesale';
 
-        return DB::transaction(function () use (
+        $checkout = function () use (
             $user,
             $business,
             $branchId,
@@ -347,7 +348,63 @@ class SaleService
                 'user',
                 'branch'
             );
-        });
+        };
+
+        try {
+            return DB::transaction($checkout);
+        } catch (QueryException $exception) {
+            $idempotencyKey = $data['idempotency_key'] ?? null;
+
+            if (
+                empty($idempotencyKey) ||
+                !$this->isIdempotencyKeyViolation($exception)
+            ) {
+                throw $exception;
+            }
+
+            // The failed transaction has already been rolled back.
+            $existing = Sale::withoutGlobalScope('business')
+                ->where('business_id', $business->id)
+                ->where('idempotency_key', $idempotencyKey)
+                ->first();
+
+            if (!$existing) {
+                throw $exception;
+            }
+
+            return $existing->load(
+                'items',
+                'payments',
+                'customer',
+                'user',
+                'branch'
+            );
+        }
+    }
+
+    /**
+     * Detect duplicate idempotency-key violations in PostgreSQL.
+     */
+    private function isIdempotencyKeyViolation(
+        QueryException $exception
+    ): bool {
+        $errorInfo = $exception->errorInfo ?? [];
+
+        $sqlState = (string) (
+            $errorInfo[0] ?? $exception->getCode()
+        );
+
+        $message = strtolower(
+            (string) (
+                $errorInfo[2] ?? $exception->getMessage()
+            )
+        );
+
+        return $sqlState === '23505'
+            && str_contains(
+                $message,
+                'sales_business_id_idempotency_key_unique'
+            );
     }
 
     /**
