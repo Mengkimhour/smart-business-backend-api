@@ -730,6 +730,46 @@ class BakongPaymentConfirmationTest extends TestCase
         Http::assertSentCount(1);
     }
 
+    public function test_failed_sit_transaction_leaves_expired_payment_pending(): void
+    {
+        [, $sale, $payment, $product, $stockBefore] =
+            $this->createExpiredQrPayment();
+
+        config([
+            'services.bakong.token' => 'test-token',
+            'services.bakong.base_url' => 'https://sit-api-bakong.nbc.gov.kh',
+        ]);
+
+        $this->app->instance(
+            BakongGateway::class,
+            app(RealBakongGateway::class)
+        );
+
+        Http::fake([
+            '*' => Http::response([
+                'responseCode' => 1,
+                'errorCode' => 3,
+                'responseMessage' => 'Transaction failed.',
+                'data' => null,
+            ]),
+        ]);
+
+        $this->assertSame(
+            0,
+            app(BakongPaymentExpiryService::class)->expirePending()
+        );
+
+        $this->assertSame('pending', $payment->fresh()->status);
+        $this->assertSame('pending', $sale->fresh()->status);
+
+        $this->assertSame(
+            $stockBefore - 1,
+            (float) $product->fresh()->stock
+        );
+
+        Http::assertSentCount(1);
+    }
+
     public function test_documented_not_found_response_expires_payment_and_restores_inventory(): void
     {
         [, $sale, $payment, $product, $stockBefore] =
