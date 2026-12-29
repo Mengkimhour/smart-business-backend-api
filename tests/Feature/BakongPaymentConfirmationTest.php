@@ -1238,25 +1238,56 @@ class BakongPaymentConfirmationTest extends TestCase
         $sale = Sale::findOrFail($checkout->json('data.id'));
         $payment = $sale->payments()->firstOrFail();
 
+        // Count inventory movements belonging to this sale.
+        $movementCountBefore = InventoryMovement::query()
+            ->where('source_type', Sale::class)
+            ->where('source_id', $sale->id)
+            ->count();
+
         $payment->update([
             'expired_at' => now()->subMinute(),
         ]);
 
+        // First expiry run.
         $this->assertSame(0, Artisan::call('bakong:expire-pending'));
 
         $this->assertSame('expired', $payment->fresh()->status);
         $this->assertSame('cancelled', $sale->fresh()->status);
 
+        // Stock must be restored.
         $this->assertSame(
             $before,
-            (float) Product::find($product->id)->stock
+            (float) Product::findOrFail($product->id)->stock
         );
 
-        Artisan::call('bakong:expire-pending');
+        // Exactly one inventory restoration movement must exist.
+        $this->assertSame(
+            $movementCountBefore + 1,
+            InventoryMovement::query()
+                ->where('source_type', Sale::class)
+                ->where('source_id', $sale->id)
+                ->count()
+        );
 
+        // Second expiry run must not process the same payment again.
+        $this->assertSame(0, Artisan::call('bakong:expire-pending'));
+
+        $this->assertSame('expired', $payment->fresh()->status);
+        $this->assertSame('cancelled', $sale->fresh()->status);
+
+        // Stock must remain unchanged.
         $this->assertSame(
             $before,
-            (float) Product::find($product->id)->stock
+            (float) Product::findOrFail($product->id)->stock
+        );
+
+        // Inventory movement must not be duplicated.
+        $this->assertSame(
+            $movementCountBefore + 1,
+            InventoryMovement::query()
+                ->where('source_type', Sale::class)
+                ->where('source_id', $sale->id)
+                ->count()
         );
     }
 
