@@ -63,6 +63,47 @@ class BakongPaymentConfirmationTest extends TestCase
         }
     }
 
+    public function test_mock_confirmation_is_disabled_outside_mock_environments(): void
+    {
+        $this->actingAsRole('sokha@sbs.com');
+
+        $confirmation = \Mockery::mock(
+            MockPaymentConfirmationService::class
+        );
+
+        $confirmation->shouldNotReceive('confirm');
+
+        $this->app->instance(
+            MockPaymentConfirmationService::class,
+            $confirmation
+        );
+
+        $originalEnvironment = $this->app->environment();
+        $originalDriver = config('services.bakong.driver');
+
+        try {
+            // Staging must reject mock confirmation.
+            config(['services.bakong.driver' => 'mock']);
+            $this->app['env'] = 'staging';
+
+            $this->postJson('/api/v1/payments/1/mock-confirm')
+                ->assertNotFound();
+
+            // Local environment with SIT driver must reject it too.
+            config(['services.bakong.driver' => 'sit']);
+            $this->app['env'] = 'local';
+
+            $this->postJson('/api/v1/payments/1/mock-confirm')
+                ->assertNotFound();
+        } finally {
+            $this->app['env'] = $originalEnvironment;
+
+            config([
+                'services.bakong.driver' => $originalDriver,
+            ]);
+        }
+    }
+
     public function test_testing_environment_always_uses_mock_bakong_gateway(): void
     {
         config(['services.bakong.driver' => 'sit']);

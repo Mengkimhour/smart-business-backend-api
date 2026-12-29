@@ -44,7 +44,12 @@ class PaymentController extends Controller
         Request $request,
         MockPaymentConfirmationService $confirmation
     ) {
-        if (app()->environment('production')) {
+        // Mock confirmation is only allowed in local/testing
+        // environments when the configured Bakong driver is mock.
+        if (
+            ! app()->environment('local', 'testing')
+            || config('services.bakong.driver') !== 'mock'
+        ) {
             abort(404);
         }
 
