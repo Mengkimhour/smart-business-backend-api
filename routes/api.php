@@ -17,6 +17,8 @@ use App\Support\ApiResponse;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
+
+    // Password reset landing route.
     Route::get(
         'password/reset/{token}',
         fn () => response()->json([
@@ -24,6 +26,7 @@ Route::prefix('v1')->group(function () {
         ])
     )->name('password.reset');
 
+    // Health check.
     Route::get(
         'health',
         fn () => ApiResponse::success([
@@ -33,33 +36,20 @@ Route::prefix('v1')->group(function () {
         ])
     );
 
+    // Public settings.
     Route::get(
         'settings/public',
         [SettingsController::class, 'publicSettings']
     );
 
+    // Authentication routes.
     Route::prefix('auth')
         ->middleware('throttle:20,1')
         ->group(function () {
-            Route::post(
-                'login',
-                [AuthController::class, 'login']
-            );
-
-            Route::post(
-                'register',
-                [AuthController::class, 'register']
-            );
-
-            Route::post(
-                'forgot-password',
-                [AuthController::class, 'forgotPassword']
-            );
-
-            Route::post(
-                'reset-password',
-                [AuthController::class, 'resetPassword']
-            );
+            Route::post('login', [AuthController::class, 'login']);
+            Route::post('register', [AuthController::class, 'register']);
+            Route::post('forgot-password', [AuthController::class, 'forgotPassword']);
+            Route::post('reset-password', [AuthController::class, 'resetPassword']);
 
             Route::match(
                 ['get', 'post'],
@@ -78,27 +68,19 @@ Route::prefix('v1')->group(function () {
             );
         });
 
+    // Authenticated API routes.
     Route::middleware([
         'auth:sanctum',
         'load.perms',
         'throttle:120,1',
         'writes:90',
     ])->group(function () {
+
+        // User authentication and profile.
         Route::prefix('auth')->group(function () {
-            Route::get(
-                'me',
-                [AuthController::class, 'me']
-            );
-
-            Route::post(
-                'logout',
-                [AuthController::class, 'logout']
-            );
-
-            Route::put(
-                'profile',
-                [AuthController::class, 'updateProfile']
-            );
+            Route::get('me', [AuthController::class, 'me']);
+            Route::post('logout', [AuthController::class, 'logout']);
+            Route::put('profile', [AuthController::class, 'updateProfile']);
 
             Route::post(
                 'change-password',
@@ -121,16 +103,19 @@ Route::prefix('v1')->group(function () {
             )->whereNumber('id');
         });
 
+        // Dashboard.
         Route::get(
             'dashboard',
             [DashboardController::class, 'summary']
         )->middleware('permission:dashboard.view');
 
+        // Reports.
         Route::get(
             'reports/overview',
             [DashboardController::class, 'reports']
         )->middleware('permission:reports.view');
 
+        // Standard CRUD resources.
         $resources = [
             'products',
             'categories',
@@ -190,6 +175,7 @@ Route::prefix('v1')->group(function () {
                 ->defaults('resource', $resource);
         }
 
+        // Permissions.
         Route::get(
             'permissions',
             fn () => ApiResponse::success(
@@ -198,17 +184,17 @@ Route::prefix('v1')->group(function () {
                     'name',
                     'group',
                     'ability'
-                )
-                    ->orderBy('id')
-                    ->get()
+                )->orderBy('id')->get()
             )
         )->middleware('permission:roles.view');
 
+        // POS checkout.
         Route::post(
             'pos/checkout',
             [PosController::class, 'checkout']
         )->middleware('permission:sales.create');
 
+        // Orders.
         Route::get(
             'orders',
             [PosController::class, 'index']
@@ -224,7 +210,8 @@ Route::prefix('v1')->group(function () {
         Route::patch(
             'orders/{id}',
             [PosController::class, 'update']
-        )->middleware('permission:orders.update')
+        )
+            ->middleware('permission:orders.update')
             ->whereNumber('id');
 
         Route::delete(
@@ -239,6 +226,7 @@ Route::prefix('v1')->group(function () {
             [PosController::class, 'bulkDestroy']
         )->middleware('permission:orders.delete');
 
+        // Purchases.
         Route::get(
             'purchases',
             [PurchaseController::class, 'index']
@@ -270,6 +258,7 @@ Route::prefix('v1')->group(function () {
             ->middleware('permission:purchases.delete')
             ->whereNumber('id');
 
+        // Inventory.
         Route::get(
             'inventory/movements',
             [InventoryController::class, 'movements']
@@ -280,27 +269,7 @@ Route::prefix('v1')->group(function () {
             [InventoryController::class, 'lowStock']
         )->middleware('permission:inventory.view');
 
-        Route::get(
-            'inventory/transfers',
-            [InventoryController::class, 'transfers']
-        )->middleware('permission:inventory.view');
-
-        Route::get(
-            'inventory/transfers/{id}',
-            [InventoryController::class, 'transferShow']
-        )->middleware('permission:inventory.view');
-
-        Route::post(
-            'inventory/transfers',
-            [InventoryController::class, 'transfer']
-        )->middleware('permission:inventory.transfer');
-
-        Route::post(
-            'inventory/adjust',
-            [InventoryController::class, 'adjust']
-        )->middleware('permission:inventory.adjust');
-
-        // Warehouse-to-Warehouse Inventory Transfers
+        // Warehouse-to-Warehouse Inventory Transfers.
         Route::get(
             'inventory/transfers',
             [InventoryTransferController::class, 'index']
@@ -318,7 +287,13 @@ Route::prefix('v1')->group(function () {
             [InventoryTransferController::class, 'store']
         )->middleware('permission:inventory.transfer');
 
-        // Payment records are created and managed through POS workflows.
+        // Inventory adjustments.
+        Route::post(
+            'inventory/adjust',
+            [InventoryController::class, 'adjust']
+        )->middleware('permission:inventory.adjust');
+
+        // Payment records.
         Route::get(
             'payments',
             [PaymentController::class, 'index']
@@ -331,7 +306,7 @@ Route::prefix('v1')->group(function () {
             ->middleware('permission:payments.view')
             ->whereNumber('id');
 
-        // Development/testing only: simulate mock QR payment confirmation.
+        // Development/testing only: mock confirmation endpoint.
         if (app()->environment(['local', 'testing'])) {
             Route::post(
                 'payments/{id}/mock-confirm',
@@ -341,6 +316,7 @@ Route::prefix('v1')->group(function () {
                 ->whereNumber('id');
         }
 
+        // Settings.
         Route::get(
             'settings',
             [SettingsController::class, 'show']
@@ -351,6 +327,13 @@ Route::prefix('v1')->group(function () {
             [SettingsController::class, 'update']
         )->middleware('permission:settings.update');
 
+        // Bakong merchant account verification.
+        Route::post(
+            'settings/bakong/verify',
+            [SettingsController::class, 'verifyBakongAccount']
+        )->middleware('permission:bakong.update');
+
+        // Preferences.
         Route::get(
             'preferences',
             [SettingsController::class, 'preferences']
@@ -366,6 +349,7 @@ Route::prefix('v1')->group(function () {
             [SettingsController::class, 'resetPreference']
         )->where('key', '[A-Za-z0-9_.\-]+');
 
+        // Notifications.
         Route::get(
             'notifications',
             [MiscController::class, 'notifications']
@@ -376,6 +360,7 @@ Route::prefix('v1')->group(function () {
             [MiscController::class, 'markRead']
         );
 
+        // Search.
         Route::get(
             'search',
             [MiscController::class, 'search']

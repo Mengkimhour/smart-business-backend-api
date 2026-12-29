@@ -2,7 +2,9 @@
 
 namespace App\Providers;
 
+use App\Contracts\BakongAccountVerifier;
 use App\Contracts\BakongGateway;
+use App\Services\Bakong\MockBakongAccountVerifier;
 use App\Services\Bakong\MockBakongGateway;
 use App\Services\Bakong\RealBakongGateway;
 use Illuminate\Support\ServiceProvider;
@@ -12,6 +14,7 @@ class BakongServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
+        // Payment Gateway.
         $this->app->singleton(BakongGateway::class, function ($app) {
             // Tests must never call the real Bakong API.
             if ($app->environment('testing')) {
@@ -32,5 +35,15 @@ class BakongServiceProvider extends ServiceProvider
                 'Unsupported or disallowed Bakong driver.'
             );
         });
+
+        // Account Verification.
+        // Always use mock verification for now.
+        // No real Bakong API requests are made.
+        $this->app->singleton(
+            BakongAccountVerifier::class,
+            function ($app) {
+                return $app->make(MockBakongAccountVerifier::class);
+            }
+        );
     }
 }

@@ -4,11 +4,13 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Models\Business;
+use App\Services\Bakong\BakongAccountVerificationService;
 use App\Services\CurrencyService;
 use App\Services\PreferenceService;
 use App\Support\ApiResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use InvalidArgumentException;
 
 class SettingsController extends Controller
 {
@@ -68,6 +70,10 @@ class SettingsController extends Controller
             'bakong_account_id' => $b->bakong_account_id,
             'bakong_merchant_name' => $b->bakong_merchant_name,
             'bakong_merchant_city' => $b->bakong_merchant_city,
+
+            // Bakong account verification.
+            'bakong_verification_status' => $b->bakong_verification_status,
+            'bakong_verified_at' => $b->bakong_verified_at?->toISOString(),
 
             'notify_low_stock' => $n['notify_low_stock'] ?? true,
             'notify_orders' => $n['notify_orders'] ?? true,
@@ -208,6 +214,15 @@ class SettingsController extends Controller
 
         $attrs = [];
 
+        // Reset verification when the merchant account ID changes.
+        if (
+            array_key_exists('bakong_account_id', $data)
+            && $data['bakong_account_id'] !== $b->bakong_account_id
+        ) {
+            $attrs['bakong_verification_status'] = 'unverified';
+            $attrs['bakong_verified_at'] = null;
+        }
+
         foreach ($data as $key => $value) {
             if (isset($map[$key])) {
                 $attrs[$map[$key]] = $value;
@@ -260,6 +275,31 @@ class SettingsController extends Controller
         return ApiResponse::success(
             $this->serialize($b->fresh()),
             'Settings saved'
+        );
+    }
+
+    /**
+     * POST /settings/bakong/verify
+     * Verify the authenticated business's Bakong merchant account.
+     */
+    public function verifyBakongAccount(
+        Request $request,
+        BakongAccountVerificationService $verification
+    ) {
+        $business = $request->user()->business;
+
+        try {
+            $result = $verification->verify($business);
+        } catch (InvalidArgumentException $e) {
+            return ApiResponse::error(
+                $e->getMessage(),
+                422
+            );
+        }
+
+        return ApiResponse::success(
+            $result,
+            'Bakong account verification completed'
         );
     }
 
@@ -322,6 +362,10 @@ class SettingsController extends Controller
             'bakong_account_id' => $b->bakong_account_id,
             'bakong_merchant_name' => $b->bakong_merchant_name,
             'bakong_merchant_city' => $b->bakong_merchant_city,
+
+            // Bakong account verification.
+            'bakong_verification_status' => $b->bakong_verification_status,
+            'bakong_verified_at' => $b->bakong_verified_at?->toISOString(),
 
             'notify_low_stock' => $n['notify_low_stock'] ?? true,
             'notify_orders' => $n['notify_orders'] ?? true,
