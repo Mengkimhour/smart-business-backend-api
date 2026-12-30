@@ -27,6 +27,8 @@ class PosController extends Controller
             $request->validated()
         );
 
+        $sale->loadMissing('payments');
+
         return ApiResponse::success(
             $this->receipt($sale, true),
             $sale->status === 'pending'
@@ -46,7 +48,8 @@ class PosController extends Controller
             'customer:id,name',
             'user:id,name',
             'branch:id,name',
-            'items:id,sale_id,product_id,name,sku,quantity,unit_price,unit_cost,line_total'
+            'items:id,sale_id,product_id,name,sku,quantity,unit_price,unit_cost,line_total',
+            'payments'
         );
 
         if ($s = trim((string) $request->query('search'))) {
@@ -264,6 +267,7 @@ class PosController extends Controller
             'total_in_currency' => (float) $s->total_in_currency,
 
             'payment_method' => $pay?->method,
+            'payment_id' => $pay?->id,
 
             ...(
                 $includeQrData
