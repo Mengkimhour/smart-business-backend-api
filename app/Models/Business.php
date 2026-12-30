@@ -37,6 +37,7 @@ class Business extends Model
         'tax_rate' => 'decimal:2',
         'notification_settings' => 'array',
         'bakong_verified_at' => 'datetime',
+        'bakong_account_revision' => 'integer',
     ];
 
     public function branches(): HasMany
