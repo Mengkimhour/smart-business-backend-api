@@ -4,6 +4,7 @@ namespace App\Services\Bakong;
 
 use App\Contracts\BakongAccountVerifier;
 use App\Models\Business;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
@@ -15,9 +16,14 @@ class BakongAccountVerificationService
 
     public function verify(Business $business): array
     {
+        $businessSnapshot = Business::query()
+            ->whereKey($business->getKey())
+            ->firstOrFail();
+
         $accountId = trim(
-            (string) $business->bakong_account_id
+            (string) $businessSnapshot->bakong_account_id
         );
+        $accountRevision = (int) $businessSnapshot->bakong_account_revision;
 
         if ($accountId === '') {
             throw new InvalidArgumentException(
@@ -27,7 +33,15 @@ class BakongAccountVerificationService
 
         // Verify outside the transaction to avoid holding a DB lock
         // while waiting for the verification provider.
-        $result = $this->verifier->verifyAccount($accountId);
+        try {
+            $result = $this->verifier->verifyAccount($accountId);
+        } catch (ConnectionException) {
+            return [
+                'status' => 'unavailable',
+                'verified_at' => null,
+                'message' => 'Verification service is unavailable.',
+            ];
+        }
 
         $status = $result['status'] ?? null;
 
@@ -54,6 +68,7 @@ class BakongAccountVerificationService
         return DB::transaction(function () use (
             $business,
             $accountId,
+            $accountRevision,
             $result,
             $status
         ) {
@@ -66,9 +81,14 @@ class BakongAccountVerificationService
             $currentAccountId = trim(
                 (string) $currentBusiness->bakong_account_id
             );
+            $currentAccountRevision =
+                (int) $currentBusiness->bakong_account_revision;
 
-            // Do not apply a result belonging to an older account ID.
-            if ($currentAccountId !== $accountId) {
+            // Do not apply a result belonging to an older account revision.
+            if (
+                $currentAccountId !== $accountId
+                || $currentAccountRevision !== $accountRevision
+            ) {
                 return [
                     'status' => 'stale',
                     'verified_at' => null,

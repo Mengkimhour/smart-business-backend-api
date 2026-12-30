@@ -181,6 +181,33 @@ class SettingsBakongTest extends TestCase
         ]);
     }
 
+    public function test_unchanged_bakong_account_id_does_not_increment_revision(): void
+    {
+        $user = $this->actingAsRole('sokha@sbs.com');
+        $business = $user->business;
+
+        $business->forceFill([
+            'bakong_account_id' => 'SAME-MOCK-ACCOUNT',
+        ])->save();
+
+        Business::query()
+            ->whereKey($business->getKey())
+            ->update([
+                'bakong_account_revision' => 7,
+            ]);
+
+        $this->putJson('/api/v1/settings', [
+            'bakong_account_id' => 'SAME-MOCK-ACCOUNT',
+        ])->assertOk();
+
+        $business->refresh();
+
+        $this->assertSame(
+            7,
+            (int) $business->bakong_account_revision
+        );
+    }
+
     public function test_bakong_merchant_name_and_city_cannot_exceed_25_characters(): void
     {
         $this->actingAsRole('sokha@sbs.com');

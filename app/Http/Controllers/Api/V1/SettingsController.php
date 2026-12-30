@@ -10,6 +10,7 @@ use App\Services\PreferenceService;
 use App\Support\ApiResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
 class SettingsController extends Controller
@@ -214,15 +215,6 @@ class SettingsController extends Controller
 
         $attrs = [];
 
-        // Reset verification when the merchant account ID changes.
-        if (
-            array_key_exists('bakong_account_id', $data)
-            && $data['bakong_account_id'] !== $b->bakong_account_id
-        ) {
-            $attrs['bakong_verification_status'] = 'unverified';
-            $attrs['bakong_verified_at'] = null;
-        }
-
         foreach ($data as $key => $value) {
             if (isset($map[$key])) {
                 $attrs[$map[$key]] = $value;
@@ -257,7 +249,24 @@ class SettingsController extends Controller
             );
         }
 
-        $b->update($attrs);
+        if (array_key_exists('bakong_account_id', $data)) {
+            DB::transaction(function () use ($b, $attrs, $data) {
+                $current = Business::query()
+                    ->whereKey($b->getKey())
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                if ($data['bakong_account_id'] !== $current->bakong_account_id) {
+                    $attrs['bakong_verification_status'] = 'unverified';
+                    $attrs['bakong_verified_at'] = null;
+                }
+
+                $current->update($attrs);
+            });
+            $b->refresh();
+        } else {
+            $b->update($attrs);
+        }
 
         if (
             isset($data['exchange_rate'])
