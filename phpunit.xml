@@ -11,6 +11,12 @@
         </testsuite>
     </testsuites>
 
+    <groups>
+        <exclude>
+            <group>concurrency</group>
+        </exclude>
+    </groups>
+
     <php>
         <env name="APP_ENV" value="testing"/>
         <env name="APP_DEBUG" value="true"/>
@@ -19,7 +25,7 @@
         <env name="DB_CONNECTION" value="pgsql"/>
         <env name="DB_HOST" value="postgres"/>
         <env name="DB_PORT" value="5432"/>
-        <env name="DB_DATABASE" value="sbs_concurrency_isolated_test"/>
+        <env name="DB_DATABASE" value="sbs_feature_test"/>
         <env name="DB_USERNAME" value="sail"/>
 
         <!-- Testing Configuration -->

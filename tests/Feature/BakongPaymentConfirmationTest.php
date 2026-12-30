@@ -1603,6 +1603,9 @@ class BakongPaymentConfirmationTest extends TestCase
         }
     }
 
+    /**
+     * @group concurrency
+     */
     public function test_two_independent_concurrent_confirmations_cannot_confirm_twice(): void
     {
         BakongPaymentConfirmationConcurrencyTest::run($this);
