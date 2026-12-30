@@ -2749,7 +2749,7 @@ class BakongPaymentConfirmationConcurrencyTest
 
         $databaseName = DB::connection('pgsql')->getDatabaseName();
 
-        if ($databaseName !== 'sbs_issue14_test') {
+        if ($databaseName !== 'sbs_concurrency_isolated_test') {
             throw new \RuntimeException(
                 'Refusing to run migrate:fresh against unexpected database: '
                 .$databaseName
