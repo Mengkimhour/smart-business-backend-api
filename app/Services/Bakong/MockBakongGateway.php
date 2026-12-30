@@ -15,6 +15,60 @@ class MockBakongGateway implements BakongGateway
         string $reference,
         Business $business,
     ): array {
+        if (! preg_match(
+            '/\A[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)\z/',
+            $amount
+        )) {
+            throw new UnprocessableEntityHttpException(
+                'Mock payment amount must be numeric.'
+            );
+        }
+
+        $normalizedAmount = ltrim($amount, '+');
+
+        if (str_starts_with($normalizedAmount, '.')) {
+            $normalizedAmount = '0'.$normalizedAmount;
+        }
+
+        if (str_ends_with($normalizedAmount, '.')) {
+            $normalizedAmount .= '0';
+        }
+
+        if (bccomp($normalizedAmount, '0', 6) <= 0) {
+            throw new UnprocessableEntityHttpException(
+                'Mock payment amount must be greater than zero.'
+            );
+        }
+
+        if (! in_array($currency, ['USD', 'KHR'], true)) {
+            throw new UnprocessableEntityHttpException(
+                'Unsupported mock payment currency.'
+            );
+        }
+
+        $decimals = $currency === 'KHR' ? 0 : 2;
+        $fraction = explode('.', $normalizedAmount, 2)[1] ?? '';
+
+        if (strlen(rtrim($fraction, '0')) > $decimals) {
+            throw new UnprocessableEntityHttpException(
+                $currency === 'KHR'
+                    ? 'Mock KHR payment amount must be a whole number.'
+                    : 'Mock USD payment amount has more than 2 decimal places.'
+            );
+        }
+
+        if (trim($reference) === '') {
+            throw new UnprocessableEntityHttpException(
+                'Mock payment reference is required.'
+            );
+        }
+
+        if (str_contains($reference, ':')) {
+            throw new UnprocessableEntityHttpException(
+                'Mock payment reference cannot contain colon characters.'
+            );
+        }
+
         $qrData = 'MOCK-KHQR:'.$reference.':'.Str::uuid();
 
         return [
