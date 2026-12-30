@@ -64,6 +64,8 @@ class MockPaymentConfirmationService
             }
 
             if ($payment->status === 'paid') {
+                $this->assertPaidPaymentConsistency($payment, $sale);
+
                 return [
                     'payment' => $payment,
                     'sale' => $sale,
@@ -86,7 +88,7 @@ class MockPaymentConfirmationService
 
             if (
                 $payment->expired_at !== null
-                && $payment->expired_at->isPast()
+                && ! $payment->expired_at->isFuture()
             ) {
                 $this->expiry->expireLocked(
                     $payment,
@@ -146,5 +148,40 @@ class MockPaymentConfirmationService
                 'expired' => false,
             ];
         });
+    }
+
+    private function assertPaidPaymentConsistency(
+        Payment $payment,
+        Sale $sale
+    ): void {
+        $paymentAmount = (string) $payment->amount;
+        $saleTotal = (string) $sale->total;
+        $totalInCurrency = $sale->total_in_currency;
+        $totalInCurrencyString = (string) $totalInCurrency;
+        $fraction = explode('.', $totalInCurrencyString, 2)[1] ?? '';
+
+        if (
+            $sale->status !== 'completed'
+            || $sale->payment_status !== 'paid'
+            || ! is_numeric($paymentAmount)
+            || ! is_numeric($saleTotal)
+            || bccomp($paymentAmount, $saleTotal, 2) !== 0
+            || ! in_array($payment->currency, ['USD', 'KHR'], true)
+            || $payment->currency !== $sale->currency
+            || $totalInCurrency === null
+            || ! is_numeric($totalInCurrencyString)
+            || (
+                $payment->currency === 'KHR'
+                && strlen(rtrim($fraction, '0')) > 0
+            )
+            || $payment->paid_at === null
+            || ! is_string($payment->transaction_hash)
+            || trim($payment->transaction_hash) === ''
+            || ! str_starts_with($payment->transaction_hash, 'MOCK-')
+        ) {
+            throw new UnprocessableEntityHttpException(
+                'Paid payment consistency check failed.'
+            );
+        }
     }
 }
