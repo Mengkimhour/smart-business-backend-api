@@ -8,6 +8,67 @@ use Tests\TestCase;
 
 class PosCheckoutTest extends TestCase
 {
+    public function test_pending_qr_checkout_response_includes_payment_id(): void
+    {
+        $this->actingAsRole('sokha@sbs.com');
+
+        $product = Product::where('sku', 'SKU-1004')->firstOrFail();
+
+        $checkout = $this->postJson('/api/v1/pos/checkout', [
+            'items' => [
+                [
+                    'product_id' => $product->id,
+                    'qty' => 1,
+                ],
+            ],
+            'payment_method' => 'qr',
+            'currency' => 'USD',
+        ]);
+
+        $checkout->assertCreated();
+
+        $sale = Sale::findOrFail($checkout->json('data.id'));
+        $payment = $sale->payments()->firstOrFail();
+
+        $checkout->assertJsonPath(
+            'data.payment_id',
+            $payment->id
+        );
+    }
+
+    public function test_orders_list_returns_correct_qr_payment_method(): void
+    {
+        $this->actingAsRole('sokha@sbs.com');
+
+        $product = Product::where('sku', 'SKU-1004')->firstOrFail();
+
+        $checkout = $this->postJson('/api/v1/pos/checkout', [
+            'items' => [
+                [
+                    'product_id' => $product->id,
+                    'qty' => 1,
+                ],
+            ],
+            'payment_method' => 'qr',
+            'currency' => 'USD',
+        ]);
+
+        $checkout->assertCreated();
+
+        $saleId = $checkout->json('data.id');
+
+        $orders = $this->getJson('/api/v1/orders');
+
+        $orders->assertOk();
+
+        $order = collect($orders->json('data'))
+            ->firstWhere('id', $saleId);
+
+        $this->assertNotNull($order);
+
+        $this->assertSame('qr', $order['payment_method']);
+    }
+
     public function test_checkout_recomputes_totals_updates_stock_and_snapshots_rate(): void
     {
         $this->actingAsRole('piseth@sbs.com');
