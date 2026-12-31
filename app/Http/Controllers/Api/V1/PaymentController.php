@@ -17,7 +17,12 @@ class PaymentController extends Controller
      */
     public function index()
     {
-        $payments = Payment::latest()->paginate(15);
+        $user = request()->user();
+
+        $payments = Payment::query()
+            ->where('business_id', $user->business_id)
+            ->latest()
+            ->paginate(15);
 
         return ApiResponse::paginated(
             PaymentResource::collection($payments)
@@ -29,7 +34,11 @@ class PaymentController extends Controller
      */
     public function show(int $id)
     {
-        $payment = Payment::findOrFail($id);
+        $user = request()->user();
+
+        $payment = Payment::query()
+            ->where('business_id', $user->business_id)
+            ->findOrFail($id);
 
         return ApiResponse::success(
             new PaymentResource($payment)
