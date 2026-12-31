@@ -24,8 +24,16 @@ class MiscController extends Controller
     /** Mark notifications as read. */
     public function markRead(Request $request)
     {
-        $ids = $request->input('ids');
-        Notification::where(fn ($q) => $q->whereNull('user_id')->orWhere('user_id', $request->user()->id))->when(is_array($ids), fn ($q) => $q->whereIn('id', $ids))->whereNull('read_at')->update(['read_at' => now()]);
+        $ids = $request->validate([
+            'ids' => ['required', 'array'],
+            'ids.*' => ['integer'],
+        ])['ids'];
+
+        Notification::where(fn ($q) => $q->whereNull('user_id')->orWhere('user_id', $request->user()->id))
+            ->whereIn('id', $ids)
+            ->whereNull('read_at')
+            ->update(['read_at' => now()]);
+
         return $this->notifications($request);
     }
 
