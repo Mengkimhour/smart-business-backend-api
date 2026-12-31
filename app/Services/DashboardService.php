@@ -118,17 +118,18 @@ class DashboardService
             'inventory.product_id'
         )
             ->where('inventory.business_id', $businessId)
+            ->where('products.business_id', $businessId)
             ->selectRaw(
                 'COALESCE(SUM(inventory.quantity * products.cost_price), 0) v'
             )
             ->value('v');
 
         // Batch 6: low stock
-        $sub = '
-            SELECT product_id, COALESCE(SUM(quantity), 0) AS stock
-            FROM inventory
-            GROUP BY product_id
-        ';
+        $sub = DB::table('inventory')
+            ->select('product_id')
+            ->selectRaw('COALESCE(SUM(quantity), 0) AS stock')
+            ->where('business_id', $businessId)
+            ->groupBy('product_id');
 
         $low = Product::where('products.status', 'active')
             ->select('products.*')
@@ -171,6 +172,11 @@ class DashboardService
                 '=',
                 'products.category_id'
             )
+            ->where('products.business_id', $businessId)
+            ->where(function ($q) use ($businessId) {
+                $q->where('categories.business_id', $businessId)
+                    ->orWhereNull('categories.id');
+            })
             ->whereIn('sale_items.sale_id', (clone $cur)->select('id'))
             ->selectRaw("
                 COALESCE(categories.name, 'Other') AS name,
@@ -194,6 +200,7 @@ class DashboardService
             '=',
             'sale_items.product_id'
         )
+            ->where('products.business_id', $businessId)
             ->whereIn('sale_id', (clone $cur)->select('id'))
             ->selectRaw("
                 sale_items.product_id AS id,
