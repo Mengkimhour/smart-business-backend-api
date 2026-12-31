@@ -284,7 +284,10 @@ class ReportService
                     ->get(),
 
                 'list' => (clone $expenses)
-                    ->with('user:id,name')
+                    ->with(['user' => function ($relation) use ($businessId) {
+                        $relation->where('users.business_id', $businessId)
+                            ->select('users.id', 'users.name');
+                    }])
                     ->latest('date')
                     ->limit(10)
                     ->get(),
