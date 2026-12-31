@@ -353,7 +353,10 @@ class ResourceController extends Controller
         }
 
         if ($resource === 'expenses') {
-            $q->with('user:id,name');
+            $q->with(['user' => function ($relation) use ($request) {
+                $relation->where('users.business_id', $request->user()->business_id)
+                    ->select('users.id', 'users.name');
+            }]);
         }
 
         if ($resource === 'users') {
