@@ -3,7 +3,7 @@
 namespace App\Http\Controllers;
 
 use Illuminate\Http\JsonResponse;
-use Illuminate\Support\Facades\DB;
+use PDO;
 use Throwable;
 
 /**
@@ -30,21 +30,26 @@ class HealthController extends Controller
         ], $ready ? 200 : 503)->header('Cache-Control', 'no-store');
     }
 
-    /** An own connection with a short limit (config/database.php), so this check never hangs. */
+    /**
+     * A plain connection that is tried once. The normal connection of Laravel tries four times, and
+     * every try waits for a dead server, so this check would hang longer than Docker asks.
+     */
     private function database(): bool
     {
         try {
-            $connection = DB::connection(config('database.health'));
-            // The table exists only after the migrations.
-            $ready = $connection->selectOne('SELECT to_regclass(\'public.businesses\') IS NOT NULL AS ready')->ready;
+            $config = config('database.connections.'.config('database.health'));
+            $pdo = new PDO(
+                "pgsql:host={$config['host']};port={$config['port']};dbname={$config['database']};connect_timeout=2;sslmode={$config['sslmode']}",
+                $config['username'], $config['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
+            );
+            $pdo->exec('SET statement_timeout = 2000');
 
-            return (bool) $ready;
+            // The table exists only after the migrations.
+            return (bool) $pdo->query("SELECT to_regclass('public.businesses') IS NOT NULL")->fetchColumn();
         } catch (Throwable $e) {
             logger()->error('Health check: the database does not answer.', ['error' => $e::class]);
 
             return false;
-        } finally {
-            DB::purge(config('database.health'));
         }
     }
 }

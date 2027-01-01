@@ -1,6 +1,7 @@
 <?php
 
 use App\Providers\RouteServiceProvider;
+use App\Providers\WorkerServiceProvider;
 use Illuminate\Auth\AuthServiceProvider;
 use Illuminate\Auth\Passwords\PasswordResetServiceProvider;
 use Illuminate\Broadcasting\BroadcastServiceProvider;
@@ -71,6 +72,7 @@ return [
 
         // Application Service Providers
         RouteServiceProvider::class,
+        WorkerServiceProvider::class,
         App\Providers\AuthServiceProvider::class,
     ],
     'aliases' => [],
