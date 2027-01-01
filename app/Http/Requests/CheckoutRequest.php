@@ -7,7 +7,10 @@ use Illuminate\Foundation\Http\FormRequest;
 /** Only identities and quantities are accepted from the client — prices/totals are recomputed server-side. */
 class CheckoutRequest extends FormRequest
 {
-    public function authorize(): bool { return true; }
+    public function authorize(): bool
+    {
+        return true;
+    }
 
     public function rules(): array
     {

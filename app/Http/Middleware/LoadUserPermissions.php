@@ -11,13 +11,14 @@ class LoadUserPermissions
     public function handle(Request $request, Closure $next)
     {
         $user = $request->user();
-        if ($user && !$user->relationLoaded('role.permissions')) {
+        if ($user && ! $user->relationLoaded('role.permissions')) {
             $route = $request->route();
             $needsPerms = $route && collect($route->gatherMiddleware())->contains(fn ($m) => is_string($m) && str_starts_with($m, 'permission:'));
             if ($needsPerms) {
                 $user->load('role.permissions');
             }
         }
+
         return $next($request);
     }
 }

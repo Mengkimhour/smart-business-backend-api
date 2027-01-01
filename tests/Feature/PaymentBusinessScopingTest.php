@@ -13,7 +13,7 @@ class PaymentBusinessScopingTest extends TestCase
 {
     public function test_user_can_list_own_business_payments(): void
     {
-$user = $this->actingAsRole('sokha@sbs.com');
+        $user = $this->actingAsRole('sokha@sbs.com');
 
         $payment = Payment::query()
             ->where('business_id', $user->business_id)
@@ -191,4 +191,3 @@ $user = $this->actingAsRole('sokha@sbs.com');
             ->assertNotFound();
     }
 }
-

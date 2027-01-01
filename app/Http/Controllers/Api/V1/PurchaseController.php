@@ -36,8 +36,7 @@ class PurchaseController extends Controller
         }
 
         foreach (
-            ['status', 'payment_status', 'supplier_id', 'branch_id']
-            as $f
+            ['status', 'payment_status', 'supplier_id', 'branch_id'] as $f
         ) {
             if (
                 ($v = $request->query($f))

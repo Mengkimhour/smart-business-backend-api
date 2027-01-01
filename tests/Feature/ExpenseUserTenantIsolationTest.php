@@ -45,7 +45,7 @@ class ExpenseUserTenantIsolationTest extends TestCase
             'branch_id' => $branch->id,
             'role_id' => $role->id,
             'name' => "{$code} User",
-            'email' => strtolower($code) . '@expense-tenant-test.local',
+            'email' => strtolower($code).'@expense-tenant-test.local',
             'password' => 'password123',
             'status' => 'active',
         ]);
@@ -74,7 +74,7 @@ class ExpenseUserTenantIsolationTest extends TestCase
 
         Sanctum::actingAs($tenantA['user']);
 
-        $this->getJson('/api/v1/expenses/' . $foreignExpense->id)
+        $this->getJson('/api/v1/expenses/'.$foreignExpense->id)
             ->assertOk()
             ->assertJsonPath('data.id', $foreignExpense->id)
             ->assertJsonPath('data.user_name', null);
@@ -121,7 +121,7 @@ class ExpenseUserTenantIsolationTest extends TestCase
 
         Sanctum::actingAs($tenant['user']);
 
-        $this->getJson('/api/v1/expenses/' . $ownExpense->id)
+        $this->getJson('/api/v1/expenses/'.$ownExpense->id)
             ->assertOk()
             ->assertJsonPath('data.user_name', $tenant['user']->name);
 

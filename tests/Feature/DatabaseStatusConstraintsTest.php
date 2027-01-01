@@ -48,8 +48,7 @@ class DatabaseStatusConstraintsTest extends TestCase
         $payment = Payment::withoutGlobalScopes()->firstOrFail();
 
         foreach (
-            ['pending', 'paid', 'expired', 'refunded', 'cancelled', null]
-            as $status
+            ['pending', 'paid', 'expired', 'refunded', 'cancelled', null] as $status
         ) {
             Payment::withoutGlobalScopes()
                 ->whereKey($payment->id)
@@ -67,8 +66,7 @@ class DatabaseStatusConstraintsTest extends TestCase
         $sale = Sale::withoutGlobalScopes()->firstOrFail();
 
         foreach (
-            ['unknown', 'PENDING', ' pending', 'pending ', '']
-            as $status
+            ['unknown', 'PENDING', ' pending', 'pending ', ''] as $status
         ) {
             $this->assertCheckRejected(
                 fn () => Sale::withoutGlobalScopes()
@@ -83,8 +81,7 @@ class DatabaseStatusConstraintsTest extends TestCase
         $sale = Sale::withoutGlobalScopes()->firstOrFail();
 
         foreach (
-            ['unknown', 'PAID', ' paid', 'paid ', '']
-            as $status
+            ['unknown', 'PAID', ' paid', 'paid ', ''] as $status
         ) {
             $this->assertCheckRejected(
                 fn () => Sale::withoutGlobalScopes()
@@ -99,8 +96,7 @@ class DatabaseStatusConstraintsTest extends TestCase
         $payment = Payment::withoutGlobalScopes()->firstOrFail();
 
         foreach (
-            ['unknown', 'PAID', ' paid', 'paid ', '']
-            as $status
+            ['unknown', 'PAID', ' paid', 'paid ', ''] as $status
         ) {
             $this->assertCheckRejected(
                 fn () => Payment::withoutGlobalScopes()

@@ -3,8 +3,8 @@
 namespace App\Exceptions;
 
 use App\Support\ApiResponse;
-use Illuminate\Auth\AuthenticationException;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Exceptions\Handler as ExceptionHandler;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
@@ -20,9 +20,10 @@ class Handler extends ExceptionHandler
 
     public function render($request, Throwable $e)
     {
-        if (!$request->expectsJson() && !$request->is('api/*')) {
+        if (! $request->expectsJson() && ! $request->is('api/*')) {
             return parent::render($request, $e);
         }
+
         return match (true) {
             $e instanceof ValidationException => ApiResponse::error('Validation failed', 422, $e->errors()),
             $e instanceof AuthenticationException => ApiResponse::error('Unauthenticated', 401),
@@ -39,6 +40,7 @@ class Handler extends ExceptionHandler
     private function renderServerError(Throwable $e)
     {
         report($e);
+
         return ApiResponse::error(config('app.debug') ? $e->getMessage() : 'Something went wrong. Please try again.', 500);
     }
 }

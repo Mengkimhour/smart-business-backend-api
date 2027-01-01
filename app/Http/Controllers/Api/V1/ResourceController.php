@@ -5,19 +5,17 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\ResourceRequest;
 use App\Http\Resources\ApiResource;
-use App\Models\{
-    Branch,
-    Brand,
-    Category,
-    Customer,
-    Expense,
-    Inventory,
-    InventoryMovement,
-    Product,
-    Role,
-    Supplier,
-    User
-};
+use App\Models\Branch;
+use App\Models\Brand;
+use App\Models\Category;
+use App\Models\Customer;
+use App\Models\Expense;
+use App\Models\Inventory;
+use App\Models\InventoryMovement;
+use App\Models\Product;
+use App\Models\Role;
+use App\Models\Supplier;
+use App\Models\User;
 use App\Services\AccessControlService;
 use App\Services\ActivityLogger;
 use App\Services\DeletionGuard;
@@ -186,7 +184,7 @@ class ResourceController extends Controller
                 ->where('status', 'active')
                 ->find($user->branch_id);
 
-            if (!$branch) {
+            if (! $branch) {
                 throw ValidationException::withMessages([
                     'branch_id' => [
                         'Your assigned branch is unavailable or inactive.',
@@ -204,7 +202,7 @@ class ResourceController extends Controller
             ->where('status', 'active')
             ->first();
 
-        if (!$branch) {
+        if (! $branch) {
             throw ValidationException::withMessages([
                 'branch_id' => [
                     'No active branch is available for this business.',
@@ -471,7 +469,7 @@ class ResourceController extends Controller
         if (
             $resource === 'users'
             && isset($data['role_id'])
-            && !in_array('*', $request->user()->permissionNames(), true)
+            && ! in_array('*', $request->user()->permissionNames(), true)
         ) {
             $targetRole = Role::withoutGlobalScopes()
                 ->whereKey($data['role_id'])
@@ -612,7 +610,7 @@ class ResourceController extends Controller
             $resource === 'users'
             && isset($data['role_id'])
             && (int) $data['role_id'] !== (int) $model->role_id
-            && !in_array('*', $request->user()->permissionNames(), true)
+            && ! in_array('*', $request->user()->permissionNames(), true)
         ) {
             $targetRole = Role::withoutGlobalScopes()
                 ->whereKey($data['role_id'])

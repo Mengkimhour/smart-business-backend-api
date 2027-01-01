@@ -1,21 +1,21 @@
 <?php
 
-use App\Http\Controllers\Api\V1\{
-    AuthController,
-    DashboardController,
-    InventoryController,
-    InventoryTransferController,
-    PaymentController,
-    MiscController,
-    PosController,
-    PurchaseController,
-    RefundController,
-    ResourceController,
-    SettingsController
-};
+use App\Http\Controllers\Api\V1\AuthController;
+use App\Http\Controllers\Api\V1\DashboardController;
+use App\Http\Controllers\Api\V1\InventoryController;
+use App\Http\Controllers\Api\V1\InventoryTransferController;
+use App\Http\Controllers\Api\V1\MiscController;
+use App\Http\Controllers\Api\V1\PaymentController;
+use App\Http\Controllers\Api\V1\PosController;
+use App\Http\Controllers\Api\V1\PurchaseController;
+use App\Http\Controllers\Api\V1\RefundController;
+use App\Http\Controllers\Api\V1\ResourceController;
+use App\Http\Controllers\Api\V1\SettingsController;
 use App\Http\Controllers\Auth\GoogleAccountController;
 use App\Http\Controllers\Auth\GoogleAuthController;
+use App\Models\Permission;
 use App\Support\ApiResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
@@ -24,7 +24,7 @@ Route::prefix('v1')->group(function () {
     Route::get(
         'password/reset/{token}',
         // Links from older emails: send the user to the reset page of the web app.
-        fn (\Illuminate\Http\Request $request, string $token) => redirect()->away(
+        fn (Request $request, string $token) => redirect()->away(
             config('app.frontend_url').'/#/reset-password?token='.urlencode($token)
             .'&email='.urlencode((string) $request->query('email', ''))
         )
@@ -232,7 +232,7 @@ Route::prefix('v1')->group(function () {
         Route::get(
             'permissions',
             fn () => ApiResponse::success(
-                \App\Models\Permission::select(
+                Permission::select(
                     'id',
                     'name',
                     'group',

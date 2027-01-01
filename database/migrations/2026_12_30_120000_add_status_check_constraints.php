@@ -55,19 +55,19 @@ return new class extends Migration
 
     public function down(): void
     {
-        DB::statement("
+        DB::statement('
             ALTER TABLE public.payments
             DROP CONSTRAINT IF EXISTS payments_status_check
-        ");
+        ');
 
-        DB::statement("
+        DB::statement('
             ALTER TABLE public.sales
             DROP CONSTRAINT IF EXISTS sales_payment_status_check
-        ");
+        ');
 
-        DB::statement("
+        DB::statement('
             ALTER TABLE public.sales
             DROP CONSTRAINT IF EXISTS sales_status_check
-        ");
+        ');
     }
 };

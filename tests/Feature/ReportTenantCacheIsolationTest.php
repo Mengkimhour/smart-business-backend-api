@@ -62,7 +62,7 @@ class ReportTenantCacheIsolationTest extends TestCase
             'branch_id' => $branch->id,
             'role_id' => $role->id,
             'name' => "{$code} User",
-            'email' => strtolower($code) . '@tenant-test.local',
+            'email' => strtolower($code).'@tenant-test.local',
             'password' => 'password123',
             'status' => 'active',
         ]);

@@ -123,7 +123,7 @@ class Add100ProductsSeeder extends Seeder
             'Whiskas' => 'https://www.whiskas.com',
         ];
         foreach ($brandLogos as $bn => $logo) {
-            if (!isset($brands[$bn])) {
+            if (! isset($brands[$bn])) {
                 $b = Brand::create(['business_id' => $businessId, 'name' => $bn, 'description' => "$bn products", 'logo' => $logo, 'website' => $brandWebsites[$bn] ?? null, 'status' => 'active']);
                 $brands[$bn] = $b->id;
             }
@@ -274,8 +274,8 @@ class Add100ProductsSeeder extends Seeder
         $created = 0;
         foreach ($products as $i => $p) {
             [$name, $catName, $brandName, $supplierName, $cost, $price, $stock, $reorder, $unit, $image, $description] = $p;
-            $sku = 'SKU-' . str_pad((string) ($startNum + $i), 4, '0', STR_PAD_LEFT);
-            $barcode = '885' . str_pad((string) (3000000 + $i * 4523), 10, '0', STR_PAD_LEFT);
+            $sku = 'SKU-'.str_pad((string) ($startNum + $i), 4, '0', STR_PAD_LEFT);
+            $barcode = '885'.str_pad((string) (3000000 + $i * 4523), 10, '0', STR_PAD_LEFT);
 
             $product = Product::create([
                 'business_id' => $businessId,
@@ -305,6 +305,6 @@ class Add100ProductsSeeder extends Seeder
             $created++;
         }
 
-        $this->command?->info("Created {$created} new products ({$startNum}–" . ($startNum + $created - 1) . ") with inventory, images, and descriptions.");
+        $this->command?->info("Created {$created} new products ({$startNum}–".($startNum + $created - 1).') with inventory, images, and descriptions.');
     }
 }

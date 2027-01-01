@@ -177,7 +177,7 @@ class InvitationRegistrationTest extends TestCase
 
         foreach (['manager', 'sales', 'accountant'] as $slug) {
             $role = $this->roleBySlug($admin->business_id, $slug);
-            $email = "invited-{$slug}-" . uniqid() . "@example.com";
+            $email = "invited-{$slug}-".uniqid().'@example.com';
             ['token' => $token] = $this->createInvitationAs($admin, $role->id, $email);
 
             $this->postJson('/api/v1/auth/register', $this->registerPayload($email, [
@@ -406,8 +406,12 @@ class InvitationRegistrationTest extends TestCase
         ]));
 
         $created = 0;
-        if ($response1->status() === 201) $created++;
-        if ($response2->status() === 201) $created++;
+        if ($response1->status() === 201) {
+            $created++;
+        }
+        if ($response2->status() === 201) {
+            $created++;
+        }
 
         // Only one should succeed
         $this->assertSame(1, $created);
@@ -429,11 +433,11 @@ class InvitationRegistrationTest extends TestCase
 
         foreach ($variations as $slug) {
             // Create a fresh business for each test to avoid unique constraint issues
-            $testBusiness = Business::create(['name' => 'Test Business ' . uniqid(), 'currency' => 'USD']);
+            $testBusiness = Business::create(['name' => 'Test Business '.uniqid(), 'currency' => 'USD']);
             $testBranch = Branch::create([
                 'business_id' => $testBusiness->id,
                 'name' => 'Test Branch',
-                'code' => 'TB-' . uniqid(),
+                'code' => 'TB-'.uniqid(),
                 'status' => 'active',
             ]);
             $adminRole = Role::create([
@@ -450,7 +454,7 @@ class InvitationRegistrationTest extends TestCase
                 'branch_id' => $testBranch->id,
                 'role_id' => $adminRole->id,
                 'name' => 'Test Admin User',
-                'email' => 'test-admin-' . uniqid() . '@example.com',
+                'email' => 'test-admin-'.uniqid().'@example.com',
                 'password' => bcrypt('password123'),
                 'status' => 'active',
             ]);
@@ -469,7 +473,7 @@ class InvitationRegistrationTest extends TestCase
             Sanctum::actingAs($testAdmin, ['*']);
 
             $this->postJson('/api/v1/auth/invitations', [
-                'email' => 'privileged-invite-' . uniqid() . '@example.com',
+                'email' => 'privileged-invite-'.uniqid().'@example.com',
                 'role_id' => $role->id,
             ])
                 ->assertUnprocessable()
@@ -646,7 +650,7 @@ class InvitationRegistrationTest extends TestCase
             'business_id' => $admin->business_id,
             'email' => '  LegacyCase@Example.com  ',
             'role_id' => $role->id,
-            'token_hash' => hash('sha256', 'legacy-token-' . uniqid()),
+            'token_hash' => hash('sha256', 'legacy-token-'.uniqid()),
             'expires_at' => now()->addDays(7),
             'invited_by' => $admin->id,
         ]);

@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Laravel\Sanctum\Sanctum;
+use Laravel\Socialite\Contracts\Factory;
 use Laravel\Socialite\Facades\Socialite;
 use Laravel\Socialite\Two\GoogleProvider;
 use Laravel\Socialite\Two\User as SocialiteUser;
@@ -64,7 +65,7 @@ class GoogleLinkingTest extends TestCase
             ->get('/api/v1/auth/google/callback?code=x&state='.urlencode($begin[0]['state']).$extra, ['Accept' => 'text/html'])
             ->assertRedirect()->headers->get('Location');
         Socialite::clearResolvedInstances();
-        $this->app->forgetInstance(\Laravel\Socialite\Contracts\Factory::class);
+        $this->app->forgetInstance(Factory::class);
 
         return str_replace('https://shop.example/#', '', $location);
     }

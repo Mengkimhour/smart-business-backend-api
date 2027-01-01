@@ -9,6 +9,10 @@ use App\Models\Product;
 use App\Models\Sale;
 use App\Models\SaleItem;
 use App\Models\User;
+use Database\Seeders\BusinessSeeder;
+use Database\Seeders\DemoDataSeeder;
+use Database\Seeders\PermissionSeeder;
+use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use Illuminate\Support\Str;
@@ -26,7 +30,8 @@ class Phase10DashboardTest extends BaseTestCase
     public function createApplication()
     {
         $app = require __DIR__.'/../../bootstrap/app.php';
-        $app->make(\Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+        $app->make(Kernel::class)->bootstrap();
+
         return $app;
     }
 
@@ -34,15 +39,15 @@ class Phase10DashboardTest extends BaseTestCase
     {
         parent::setUp();
         $this->seed([
-            \Database\Seeders\PermissionSeeder::class,
-            \Database\Seeders\BusinessSeeder::class,
-            \Database\Seeders\DemoDataSeeder::class,
+            PermissionSeeder::class,
+            BusinessSeeder::class,
+            DemoDataSeeder::class,
         ]);
     }
 
     public function test_dashboard_full_shape(): void
     {
-        Sanctum::actingAs(\App\Models\User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
+        Sanctum::actingAs(User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
         $r = $this->getJson('/api/v1/dashboard?range=last30');
         $r->assertOk()->assertJsonPath('success', true);
         $data = $r->json('data');
@@ -73,7 +78,7 @@ class Phase10DashboardTest extends BaseTestCase
 
     public function test_dashboard_with_demo_data_is_nonzero(): void
     {
-        Sanctum::actingAs(\App\Models\User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
+        Sanctum::actingAs(User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
         $d = $this->getJson('/api/v1/dashboard?range=last30')->json('data');
         // 60 days of demo sales exists, so last30 KPIs should be positive
         $this->assertGreaterThan(0, (float) $d['kpis']['revenue']['value']);
@@ -86,7 +91,7 @@ class Phase10DashboardTest extends BaseTestCase
 
     public function test_dashboard_top_products_sorted_desc_by_revenue(): void
     {
-        Sanctum::actingAs(\App\Models\User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
+        Sanctum::actingAs(User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
         $d = $this->getJson('/api/v1/dashboard?range=last30')->json('data');
         $revs = collect($d['topProducts'])->pluck('revenue')->map(fn ($v) => (float) $v)->values();
         $this->assertEquals($revs->sortDesc()->values()->all(), $revs->all(), 'topProducts sorted by revenue desc');
@@ -94,7 +99,7 @@ class Phase10DashboardTest extends BaseTestCase
 
     public function test_dashboard_by_category_and_payment_sum(): void
     {
-        Sanctum::actingAs(\App\Models\User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
+        Sanctum::actingAs(User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
         $d = $this->getJson('/api/v1/dashboard?range=last30')->json('data');
         $this->assertNotEmpty($d['byCategory'], 'byCategory should have data');
         $this->assertNotEmpty($d['byPayment'], 'byPayment should have data');
@@ -107,7 +112,7 @@ class Phase10DashboardTest extends BaseTestCase
 
     public function test_dashboard_range_and_branch_filter(): void
     {
-        Sanctum::actingAs(\App\Models\User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
+        Sanctum::actingAs(User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
         // last90 should include all demo sales (60 days) -> >= last30
         $m30 = $this->getJson('/api/v1/dashboard?range=last30')->json('data');
         $m90 = $this->getJson('/api/v1/dashboard?range=last90')->json('data');
@@ -118,7 +123,7 @@ class Phase10DashboardTest extends BaseTestCase
         $custom->assertOk()->assertJsonPath('success', true);
 
         // branch filter (Phnom Penh holds all demo sales)
-        $branch = \App\Models\Branch::where('code', 'PP-01')->firstOrFail();
+        $branch = Branch::where('code', 'PP-01')->firstOrFail();
         $byBranch = $this->getJson('/api/v1/dashboard?branch_id='.$branch->id.'&range=last90');
         $byBranch->assertOk();
         $this->assertGreaterThan(0, (float) $byBranch->json('data.kpis.revenue.value'));
@@ -126,7 +131,7 @@ class Phase10DashboardTest extends BaseTestCase
 
     public function test_dashboard_low_stock_products_only(): void
     {
-        Sanctum::actingAs(\App\Models\User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
+        Sanctum::actingAs(User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
         $d = $this->getJson('/api/v1/dashboard?range=last30')->json('data');
         $list = $d['lowStockProducts'];
         $this->assertNotEmpty($list);
@@ -274,29 +279,29 @@ class Phase10DashboardTest extends BaseTestCase
         $otherBusiness = $this->makeBusiness('Other Low Stock Business');
         $otherBranch = $this->makeBranch($otherBusiness, 'LOW-OTHER-01');
 
-$product = $this->makeProduct($sokha->business, 'Leaky Low Stock Product', 10, 5);
+        $product = $this->makeProduct($sokha->business, 'Leaky Low Stock Product', 10, 5);
 
-          // Current-business stock is low (1 <= reorder 5), while another
-          // business has a large quantity (100) for the same product. The
-          // aggregation must ignore the other-business row so the product
-          // remains correctly low-stock.
-          Inventory::create([
-              'business_id' => $sokha->business_id,
-              'branch_id' => $ownBranch->id,
-              'product_id' => $product->id,
-              'quantity' => 1,
-          ]);
-          Inventory::create([
-              'business_id' => $otherBusiness->id,
-              'branch_id' => $otherBranch->id,
-              'product_id' => $product->id,
-              'quantity' => 100,
-          ]);
+        // Current-business stock is low (1 <= reorder 5), while another
+        // business has a large quantity (100) for the same product. The
+        // aggregation must ignore the other-business row so the product
+        // remains correctly low-stock.
+        Inventory::create([
+            'business_id' => $sokha->business_id,
+            'branch_id' => $ownBranch->id,
+            'product_id' => $product->id,
+            'quantity' => 1,
+        ]);
+        Inventory::create([
+            'business_id' => $otherBusiness->id,
+            'branch_id' => $otherBranch->id,
+            'product_id' => $product->id,
+            'quantity' => 100,
+        ]);
 
-          $d = $this->getJson('/api/v1/dashboard?range=last30')->json('data');
-          $ids = collect($d['lowStockProducts'])->pluck('id')->all();
+        $d = $this->getJson('/api/v1/dashboard?range=last30')->json('data');
+        $ids = collect($d['lowStockProducts'])->pluck('id')->all();
 
-          $this->assertContains($product->id, $ids, 'low-stock includes product despite other-business inventory');
+        $this->assertContains($product->id, $ids, 'low-stock includes product despite other-business inventory');
     }
 
     public function test_dashboard_category_and_top_products_exclude_other_business_products(): void

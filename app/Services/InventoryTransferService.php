@@ -91,8 +91,8 @@ class InventoryTransferService
                 $quantity = (string) ($item['quantity'] ?? '');
 
                 if (
-                    !preg_match('/^\d{1,12}(?:\.\d{1,3})?$/', $quantity)
-                    || !is_numeric($quantity)
+                    ! preg_match('/^\d{1,12}(?:\.\d{1,3})?$/', $quantity)
+                    || ! is_numeric($quantity)
                     || bccomp($quantity, '0', 3) <= 0
                 ) {
                     throw ValidationException::withMessages([
@@ -132,7 +132,7 @@ class InventoryTransferService
                 ->get();
 
             $inventoryMap = $inventoryRows->keyBy(
-                fn ($row) => $row->branch_id . ':' . $row->product_id
+                fn ($row) => $row->branch_id.':'.$row->product_id
             );
 
             // Verify all source stock before writing any records.
@@ -141,7 +141,7 @@ class InventoryTransferService
                 $quantity = (string) $item['quantity'];
 
                 $sourceInventory = $inventoryMap->get(
-                    $fromBranchId . ':' . $productId
+                    $fromBranchId.':'.$productId
                 );
 
                 $available = $sourceInventory
@@ -175,8 +175,8 @@ class InventoryTransferService
                 $quantity = (string) $item['quantity'];
                 $product = $products->get($productId);
 
-                $sourceKey = $fromBranchId . ':' . $productId;
-                $destinationKey = $toBranchId . ':' . $productId;
+                $sourceKey = $fromBranchId.':'.$productId;
+                $destinationKey = $toBranchId.':'.$productId;
 
                 $sourceInventory = $inventoryMap->get($sourceKey);
                 $destinationInventory = $inventoryMap->get($destinationKey);
@@ -185,7 +185,7 @@ class InventoryTransferService
                 $sourceAfter = bcsub($sourceBefore, $quantity, 3);
 
                 // Create destination inventory if it does not exist.
-                if (!$destinationInventory) {
+                if (! $destinationInventory) {
                     $destinationInventory = Inventory::create([
                         'business_id' => $businessId,
                         'branch_id' => $toBranchId,
@@ -260,15 +260,15 @@ class InventoryTransferService
     private function generateUniqueReference(int $businessId): string
     {
         for ($attempt = 0; $attempt < 5; $attempt++) {
-            $reference = 'TRF-' . now()->format('YmdHis')
-                . '-' . strtoupper(bin2hex(random_bytes(6)));
+            $reference = 'TRF-'.now()->format('YmdHis')
+                .'-'.strtoupper(bin2hex(random_bytes(6)));
 
             $exists = InventoryTransfer::withoutGlobalScopes()
                 ->where('business_id', $businessId)
                 ->where('reference', $reference)
                 ->exists();
 
-            if (!$exists) {
+            if (! $exists) {
                 return $reference;
             }
         }

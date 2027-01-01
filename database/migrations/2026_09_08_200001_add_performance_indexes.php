@@ -9,7 +9,7 @@ return new class extends Migration
     public function up(): void
     {
         Schema::table('sale_items', function (Blueprint $t) {
-            if (!Schema::hasIndex('sale_items', 'sale_items_sale_id_index')) {
+            if (! Schema::hasIndex('sale_items', 'sale_items_sale_id_index')) {
                 $t->index('sale_id');
             }
         });

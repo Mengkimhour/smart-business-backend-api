@@ -29,6 +29,7 @@ class DashboardController extends Controller
                 ),
             ],
         ]);
+
         return ApiResponse::success($service->summary($request->user()->business_id, $data['range'] ?? 'last30', $data['from'] ?? null, $data['to'] ?? null, $data['branch_id'] ?? null));
     }
 

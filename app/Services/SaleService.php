@@ -9,10 +9,10 @@ use App\Models\Product;
 use App\Models\Sale;
 use App\Models\SaleItem;
 use App\Models\User;
-use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
 class SaleService
 {
@@ -38,16 +38,16 @@ class SaleService
 
         $branchId = (int) ($data['branch_id'] ?? $user->branch_id);
 
-        if (!$branchId) {
+        if (! $branchId) {
             throw ValidationException::withMessages([
-                'branch_id' => ['A branch is required.']
+                'branch_id' => ['A branch is required.'],
             ]);
         }
 
         $fingerprint = $this->fingerprint($data, $branchId);
 
         // Idempotency: return existing sale without creating another payment.
-        if (!empty($data['idempotency_key'])) {
+        if (! empty($data['idempotency_key'])) {
             $existing = Sale::where(
                 'idempotency_key',
                 $data['idempotency_key']
@@ -107,9 +107,9 @@ class SaleService
                 ->lockForUpdate()
                 ->first();
 
-            if (!$branch) {
+            if (! $branch) {
                 throw ValidationException::withMessages([
-                    'branch_id' => ['Invalid or inactive branch.']
+                    'branch_id' => ['Invalid or inactive branch.'],
                 ]);
             }
 
@@ -142,9 +142,9 @@ class SaleService
             foreach ($data['items'] as $item) {
                 $product = $products->get($item['product_id']);
 
-                if (!$product) {
+                if (! $product) {
                     throw ValidationException::withMessages([
-                        'items' => ['Product not found or inactive.']
+                        'items' => ['Product not found or inactive.'],
                     ]);
                 }
 
@@ -152,7 +152,7 @@ class SaleService
 
                 if (bccomp($qty, '0', 3) <= 0) {
                     throw ValidationException::withMessages([
-                        'items' => ['Quantity must be greater than zero.']
+                        'items' => ['Quantity must be greater than zero.'],
                     ]);
                 }
 
@@ -217,14 +217,14 @@ class SaleService
             if (bccomp($received, (string) $totalInCurrency, $decimals) < 0) {
                 throw ValidationException::withMessages([
                     'received' => [
-                        'Amount received is less than the total.'
-                    ]
+                        'Amount received is less than the total.',
+                    ],
                 ]);
             }
 
             $change = bcsub($received, (string) $totalInCurrency, $decimals);
 
-            $customerId = !empty($data['customer_id'])
+            $customerId = ! empty($data['customer_id'])
                 ? Customer::whereKey($data['customer_id'])->value('id')
                 : null;
 
@@ -275,7 +275,7 @@ class SaleService
                 $this->inventory->move(
                     $line['product'],
                     $branchId,
-                    '-' . $line['qty'],
+                    '-'.$line['qty'],
                     'out',
                     'Sale',
                     $sale->number,
@@ -322,7 +322,7 @@ class SaleService
 
             if (
                 empty($idempotencyKey) ||
-                !$this->isIdempotencyKeyViolation($exception)
+                ! $this->isIdempotencyKeyViolation($exception)
             ) {
                 throw $exception;
             }
@@ -333,7 +333,7 @@ class SaleService
                 ->where('idempotency_key', $idempotencyKey)
                 ->first();
 
-            if (!$existing) {
+            if (! $existing) {
                 throw $exception;
             }
 
@@ -366,10 +366,10 @@ class SaleService
             || hash_equals($existing->idempotency_fingerprint, $fingerprint);
         $sameCurrency = ($data['currency'] ?? $existing->currency) === $existing->currency;
         // A different discount gives a different total. One cent per line is a rounding difference.
-        $sameTotal = !isset($data['expected_total'])
+        $sameTotal = ! isset($data['expected_total'])
             || abs((float) $data['expected_total'] - (float) $existing->total) <= 0.01 * count($data['items']) + 0.001;
 
-        if (!$sameCart || !$sameCurrency || !$sameTotal) {
+        if (! $sameCart || ! $sameCurrency || ! $sameTotal) {
             throw new ConflictHttpException(
                 "This checkout was already saved as {$existing->number}. Check that order before you sell again."
             );
@@ -422,7 +422,7 @@ class SaleService
                 return $sale;
             }
 
-            if (!in_array($status, self::TRANSITIONS[$sale->status] ?? [], true)) {
+            if (! in_array($status, self::TRANSITIONS[$sale->status] ?? [], true)) {
                 abort(422, "An order that is {$sale->status} cannot be changed to {$status}.");
             }
 
@@ -555,7 +555,7 @@ class SaleService
             foreach ($items as $item) {
                 // Product may have been deleted because the
                 // sale_items.product_id foreign key uses nullOnDelete.
-                if (!$item->product) {
+                if (! $item->product) {
                     continue;
                 }
 

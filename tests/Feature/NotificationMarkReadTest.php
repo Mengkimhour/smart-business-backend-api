@@ -6,6 +6,7 @@ use App\Models\Business;
 use App\Models\Notification;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
 class NotificationMarkReadTest extends TestCase
@@ -23,7 +24,7 @@ class NotificationMarkReadTest extends TestCase
         ], $attributes));
     }
 
-    private function markRead(array $ids): \Illuminate\Testing\TestResponse
+    private function markRead(array $ids): TestResponse
     {
         return $this->postJson('/api/v1/notifications/read', ['ids' => $ids]);
     }
