@@ -87,7 +87,7 @@ class PlatformRulesTest extends TestCase
     public function test_the_configuration_can_be_cached(): void
     {
         $values = config()->all();
-        array_walk_recursive($values, fn ($value, $key) => $this->assertFalse(is_object($value), "The config value \"{$key}\" stops php artisan config:cache."));
+        array_walk_recursive($values, fn ($value, $key) => $this->assertFalse(is_object($value) && ! $value instanceof \UnitEnum, "The config value \"{$key}\" stops php artisan config:cache."));
     }
 
     public function test_search_ignores_upper_and_lower_case_everywhere(): void

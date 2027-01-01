@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use PHPUnit\Framework\Attributes\Group;
 use App\Models\Branch;
 use App\Models\Inventory;
 use App\Models\Product;
@@ -30,9 +31,8 @@ use Throwable;
 /**
  * The same action from several PHP processes at the same moment.
  * It needs its own database, because the data is really saved.
- *
- * @group concurrency
  */
+#[Group('concurrency')]
 class ConcurrencyTest extends BaseTestCase
 {
     private const PROCESSES = 6;
