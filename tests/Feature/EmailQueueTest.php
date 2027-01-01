@@ -70,7 +70,7 @@ class EmailQueueTest extends TestCase
     {
         // Each queue:work command adds its own listener. In production every worker is a new process.
         Event::forget(JobFailed::class);
-        $this->artisan('queue:work', ['connection' => 'database', '--queue' => 'emails,default', '--stop-when-empty' => true]);
+        $this->artisan('queue:work', ['connection' => 'database', '--queue' => 'emails,default', '--stop-when-empty' => true, '--sleep' => 0]);
     }
 
     /** All three tries, with the waiting time between them. */
