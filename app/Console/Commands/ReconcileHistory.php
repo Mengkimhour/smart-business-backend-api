@@ -108,6 +108,46 @@ class ReconcileHistory extends Command
                     WHERE m.product_id = v.product_id AND m.branch_id = v.branch_id ORDER BY m.id DESC LIMIT 1) l ON true
                  WHERE l.quantity_after <> v.quantity', ],
 
+            'stock_differs_from_sum' => ['Stock that is different from the sum of all its movements',
+                'SELECT v.business_id, v.branch_id, v.product_id, v.quantity AS stock, COALESCE(SUM(m.quantity), 0) AS sum_of_movements
+                 FROM inventory v LEFT JOIN inventory_movements m ON m.product_id = v.product_id AND m.branch_id = v.branch_id
+                 GROUP BY v.id HAVING v.quantity <> COALESCE(SUM(m.quantity), 0)', ],
+
+            'negative_stock' => ['Stock below zero (saved before the database refused it)',
+                'SELECT business_id, branch_id, product_id, quantity FROM inventory WHERE quantity < 0'],
+
+            'cancelled_without_refund' => ['Paid orders that were cancelled without a refund record (the sale is missing in old reports)',
+                "SELECT s.business_id, s.id, s.number, s.total, s.paid_at, s.cancelled_at FROM sales s
+                 WHERE s.status = 'cancelled' AND s.payment_status = 'refunded'
+                   AND NOT EXISTS (SELECT 1 FROM refunds r WHERE r.sale_id = s.id)", ],
+
+            'unknown_event_time' => ['Completed orders without a known payment day',
+                "SELECT business_id, id, number, total, created_at FROM sales WHERE status = 'completed' AND (paid_at IS NULL OR recognized_at IS NULL)"],
+
+            'missing_customer_name' => ['Orders of a deleted customer (the name is not known any more)',
+                'SELECT business_id, id, number, customer_id, created_at FROM sales WHERE customer_id IS NOT NULL AND customer_name IS NULL'],
+
+            'duplicate_barcodes' => ['Products with the same barcode (the POS finds only the first one)',
+                "SELECT p.business_id, UPPER(REGEXP_REPLACE(p.barcode, '\s', '', 'g')) AS barcode, p.id, p.name, p.sku, p.status
+                 FROM products p JOIN (SELECT business_id, UPPER(REGEXP_REPLACE(barcode, '\s', '', 'g')) AS code FROM products
+                    WHERE BTRIM(COALESCE(barcode, '')) <> '' GROUP BY 1, 2 HAVING COUNT(*) > 1) d
+                   ON d.business_id = p.business_id AND d.code = UPPER(REGEXP_REPLACE(p.barcode, '\s', '', 'g'))", ],
+
+            'cost_differs_from_purchases' => ['Products whose average cost cannot be calculated from the history (received at another cost before this version)',
+                "SELECT p.business_id, p.id, p.name, p.cost_price, MIN(i.unit_cost) AS lowest_purchase, MAX(i.unit_cost) AS highest_purchase
+                 FROM products p JOIN purchase_items i ON i.product_id = p.id JOIN purchases c ON c.id = i.purchase_id AND c.status = 'received'
+                 WHERE NOT EXISTS (SELECT 1 FROM product_cost_changes h WHERE h.product_id = p.id)
+                 GROUP BY p.business_id, p.id HAVING MIN(i.unit_cost) <> p.cost_price OR MAX(i.unit_cost) <> p.cost_price", ],
+
+            'users_without_branch' => ['Active users without a branch, who can sell in none of several branches',
+                "SELECT u.business_id, u.id, u.name FROM users u WHERE u.status = 'active' AND u.branch_id IS NULL
+                   AND (SELECT COUNT(*) FROM branches b WHERE b.business_id = u.business_id AND b.status = 'active') > 1
+                   AND NOT EXISTS (SELECT 1 FROM permission_role pr JOIN permissions p ON p.id = pr.permission_id WHERE pr.role_id = u.role_id AND p.name = 'branches.all')
+                   AND NOT EXISTS (SELECT 1 FROM roles r WHERE r.id = u.role_id AND r.slug IN ('super_admin', 'super-admin'))", ],
+
+            'unclear_emails' => ['Emails with an unknown result (php artisan emails:resolve)',
+                "SELECT business_id, id, kind, attempts, started_at FROM email_deliveries WHERE status = 'uncertain'"],
+
             'large_khr_expenses' => ['KHR expenses that were probably saved in riel instead of USD',
                 "SELECT business_id, id, reference, category, amount, status, date FROM expenses
                  WHERE currency = 'KHR' AND amount_in_currency IS NULL AND amount >= 10000", ],

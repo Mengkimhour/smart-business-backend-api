@@ -21,6 +21,15 @@ The command only reads. Run it on a copy of the database first if you want to be
 | Possible duplicate sales | The same cart was sent twice within 60 seconds. | Compare with the cash count of that day. Cancel the duplicate. Two customers can also buy the same products, so check first. |
 | Stock changed by saving the product form | Editing a product could add the stock of other branches. | Count the product in that branch and adjust the stock. |
 | Stock that is different from the last stock movement | The stock was changed without a history record. | Count the product and adjust the stock. |
+| Stock that is different from the sum of all its movements | Older versions saved the first stock of a product without a movement. | Nothing is wrong if the last movement is right. Otherwise count the product and adjust the stock. |
+| Stock below zero | An old version allowed it. The database now refuses new negative stock, but it does not change the old row. | Count the product and adjust the stock. |
+| Paid orders that were cancelled without a refund record | Old versions removed the sale from the day it was made. The report of that day is too low. | Compare with the cash count. Old reports are not changed. New cancellations have a refund record on their own day. |
+| Completed orders without a known payment day | The old version did not save the day. | Nothing. They stay on the day the order was made. |
+| Orders of a deleted customer | The name was not saved on the order. | Nothing. The name cannot be found again. New orders keep it. |
+| Products with the same barcode | The old version accepted the same barcode twice. Nothing was merged or deleted. | Look at both products and correct the wrong barcode. Until then the scanner finds the older product. |
+| Products whose average cost cannot be calculated from the history | Goods were received at another cost before the system calculated an average. Old profit is not changed. | Look at the newest invoices. If the cost is wrong, type the right one in the product form. The change is saved in the cost history. |
+| Active users without a branch | The business has several branches, and this person belongs to none. | Choose a branch on the **Users** page, or give the role the permission "All branches". |
+| Emails with an unknown result | The mail server did not answer after it got the whole email. | Look in the "Sent" folder, then run `php artisan emails:resolve ID sent` or `not-sent`. |
 | KHR expenses that were probably saved in riel instead of USD | An amount in riel was saved as USD, so the profit is much too low. | Edit the expense: choose KHR and type the riel amount again. |
 | Cancelled purchases that were added to the stock | A purchase was received after it was cancelled. | Ask if the goods came. If not, adjust the stock. |
 | Purchases marked "partial" without a known paid amount | The old version did not save how much was paid. | Look up the payments and record them with **Purchases → Record payment**. |
