@@ -32,6 +32,14 @@ return [
             'replace_placeholders' => true,
             'tap' => [RedactSecrets::class],
         ],
+        // Emails of MAIL_MAILER=log. The links in them must work on a development computer,
+        // so they are only hidden in production.
+        'mail' => [
+            'driver' => 'single',
+            'path' => storage_path('logs/mail.log'),
+            'level' => 'debug',
+            'tap' => env('APP_ENV', 'production') === 'production' ? [RedactSecrets::class] : [],
+        ],
         'stderr' => [
             'driver' => 'monolog',
             'level' => env('LOG_LEVEL', 'debug'),

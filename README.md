@@ -58,7 +58,7 @@ Without Docker: install PostgreSQL 16, set `DB_HOST=127.0.0.1` in `.env`, then r
 | `API_REQUESTS_PER_MINUTE` | Limit for one signed-in user (300). |
 | `SIGN_IN_REQUESTS_PER_MINUTE` | Limit for sign-ins and password resets from one address (20). |
 | `QUEUE_CONNECTION` | `database`. Emails wait in the table `jobs` for the queue worker. |
-| `MAIL_*` | Needed for invitations, password resets and the weekly summary. `MAIL_MAILER=log` only writes emails to `storage/logs`. |
+| `MAIL_*` | Needed for invitations, password resets and the weekly summary. `MAIL_MAILER=log` only writes emails to `storage/logs/mail.log`. |
 | `GOOGLE_*` | Google sign-in. The page shows a clear message when it is empty. |
 | `DEMO_USER_PASSWORD` | Password of the demo users (local only). |
 
@@ -81,7 +81,7 @@ Invitations work once, for 7 days, only for the invited email, and never for adm
 
 ## Emails
 
-`MAIL_MAILER=log` only writes emails to `storage/logs`, and invitations are then not sent. To send real emails with a Gmail account:
+`MAIL_MAILER=log` only writes emails to `storage/logs/mail.log` (for development: outside production the links in this file work), and invitations are then not sent. To send real emails with a Gmail account:
 
 1. Switch on 2-Step Verification in the Google account and create an app password at <https://myaccount.google.com/apppasswords>. The normal Gmail password does not work.
 2. Change `.env`:

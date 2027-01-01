@@ -184,7 +184,10 @@ class ConcurrencyTest extends BaseTestCase
             ]));
         $this->assertGreaterThanOrEqual(1, $done);
         $this->assertSame(20.0, $this->stock($product), 'the stock comes back exactly once');
-        $this->assertSame(Refund::where('sale_id', $sale->id)->exists() ? 'completed' : 'cancelled', $sale->fresh()->status);
+        // Whoever is first wins: the money goes back once, as a refund or as a cancellation, never as both
+        $kind = Refund::where('sale_id', $sale->id)->sole()->kind;
+        $this->assertSame($kind === 'cancellation' ? 'cancelled' : 'completed', $sale->fresh()->status);
+        $this->assertSame((string) $sale->total, (string) Refund::where('sale_id', $sale->id)->sum('total'));
     }
 
     public function test_an_order_is_cancelled_only_once(): void

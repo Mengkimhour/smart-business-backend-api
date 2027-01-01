@@ -34,6 +34,7 @@ class ReportService
         $expenses = $this->finance->expenses($businessId, $period, $branchId);
         $expenseSummary = $this->finance->expenseSummary($businessId, $period, $branchId);
         $expenseTotal = $expenseSummary['total'];
+        $rounding = $this->finance->cashRounding($businessId, $period, $branchId);
 
         return [
             'period' => ['from' => $period['from'], 'to' => $period['to']],
@@ -45,7 +46,8 @@ class ReportService
                 'refundCount' => $totals['refundCount'],
                 'tax' => $totals['tax'],
                 'collected' => $totals['collected'],
-                'cashRounding' => $this->finance->cashRounding($businessId, $period, $branchId),
+                'cashRounding' => $rounding['usd'],
+                'cashRoundingRiel' => $rounding['riel'],
                 'orders' => $totals['orders'],
                 'unitsSold' => $totals['units'],
                 'avgOrder' => $totals['avgOrder'],

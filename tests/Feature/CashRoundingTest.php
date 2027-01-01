@@ -67,6 +67,19 @@ class CashRoundingTest extends TestCase
         $report = $this->getJson('/api/v1/reports/overview?range=today')->json('data.sales');
         $this->assertSame(3.25, (float) $report['revenue']);
         $this->assertSame(0.01, round((float) $report['cashRounding'], 2));
+        $this->assertSame(47.0, (float) $report['cashRoundingRiel']);
+    }
+
+    public function test_the_report_keeps_a_rounding_of_less_than_a_cent(): void
+    {
+        // 3.25 x 4,047 = 13,152.75 -> 13,153 -> 13,150: three riel are $0.0007
+        $this->rounding(50);
+        $sale = $this->sell(['APPLE' => 1, 'BREAD' => 1], ['currency' => 'KHR']);
+        $this->assertSame(-3.0, (float) $sale->cash_rounding);
+
+        $body = $this->getJson('/api/v1/reports/overview?range=today')->assertOk();
+        $this->assertSame(-3.0, (float) $body->json('data.sales.cashRoundingRiel'));
+        $this->assertStringNotContainsString('"cashRounding":-0', $body->getContent());
     }
 
     public function test_only_riel_cash_is_rounded(): void
@@ -86,7 +99,9 @@ class CashRoundingTest extends TestCase
 
         $refund = $sale->refunds()->sole();
         $this->assertSame(13200.0, (float) $refund->total_in_currency + (float) $refund->cash_rounding);
-        $this->assertSame(0.0, round((float) $this->getJson('/api/v1/reports/overview?range=today')->json('data.sales.cashRounding'), 4));
+        $report = $this->getJson('/api/v1/reports/overview?range=today')->json('data.sales');
+        $this->assertSame(0.0, round((float) $report['cashRounding'], 4));
+        $this->assertSame(0.0, (float) $report['cashRoundingRiel']);
         $this->assertSame(1, Sale::count());
     }
 }
