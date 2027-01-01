@@ -13,7 +13,7 @@ use Throwable;
  */
 class EmailFailed extends RuntimeException
 {
-    /** @param string $reason login, rejected, busy, timeout, connection or other */
+    /** @param string $reason login, rejected, busy, timeout, connection, unknown or other */
     public function __construct(public readonly string $reason)
     {
         parent::__construct("The mail server did not accept the email ({$reason}).");
@@ -34,6 +34,11 @@ class EmailFailed extends RuntimeException
 
         $code = (int) $e->getCode();
 
+        // The whole email was on its way, but no answer came: the mail server may have accepted it.
+        if ($code === 0 && preg_match('/< 354\b/', $e->getDebug())) {
+            return new self('unknown');
+        }
+
         return new self(match (true) {
             in_array($code, [504, 530, 534, 535, 538], true) => 'login',
             $code >= 500 && $code < 600 => 'rejected',
@@ -41,6 +46,12 @@ class EmailFailed extends RuntimeException
             (bool) preg_match('/timed out|timeout/i', $e->getMessage()) => 'timeout',
             default => 'connection',
         });
+    }
+
+    /** Nobody knows if the email left. A second try could send it twice, so a person decides. */
+    public function isUncertain(): bool
+    {
+        return $this->reason === 'unknown';
     }
 
     /** The same email would fail again: a person must first correct the settings or the address. */

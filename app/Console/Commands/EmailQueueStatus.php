@@ -34,6 +34,7 @@ class EmailQueueStatus extends Command
             ['Being sent', $jobs->running],
             ['Next try later', $jobs->later],
             ['Failed (queue:failed)', DB::table('failed_jobs')->where('queue', 'emails')->count()],
+            ['Unknown result (emails:resolve)', DB::table('email_deliveries')->where('status', 'uncertain')->count()],
             ...$invitations->map(fn ($total, $status) => ["Invitations: {$status}", $total])->values(),
         ]);
 

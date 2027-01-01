@@ -7,8 +7,6 @@ use App\Models\Business;
 use App\Models\Category;
 use App\Models\Customer;
 use App\Models\Expense;
-use App\Models\Inventory;
-use App\Models\InventoryMovement;
 use App\Models\Notification;
 use App\Models\Payment;
 use App\Models\Product;
@@ -25,6 +23,7 @@ class DemoDataSeeder extends Seeder
 {
     public function run(): void
     {
+        DemoStock::onlyForDemo();
         $business = Business::first();
         if (! $business || Product::withoutGlobalScopes()->where('business_id', $business->id)->exists()) {
             return;
@@ -33,6 +32,7 @@ class DemoDataSeeder extends Seeder
         $branch = $business->branches()->first();
         $cashiers = User::where('business_id', $bid)->whereIn('email', ['dara@sbs.com', 'vanna@sbs.com', 'piseth@sbs.com', 'rithy@sbs.com'])->get();
         mt_srand(20240517);
+        $stock = new DemoStock($bid, $branch->id, now()->subDays(61));
 
         $cats = collect(['Beverages', 'Snacks', 'Dairy', 'Bakery', 'Electronics', 'Household', 'Personal Care', 'Stationery'])->mapWithKeys(fn ($n) => [$n => Category::create(['business_id' => $bid, 'name' => $n, 'description' => "$n products"])]);
         $sups = collect([['Cambodia Beverage Co.', 'Sok Dara'], ['Phnom Penh Fresh Foods', 'Chan Sophea'], ['Mekong Electronics Ltd.', 'Kim Vanna'], ['Angkor Household Supplies', 'Heng Piseth'], ['Khmer Care Distribution', 'Ly Sreyneang'], ['Office Pro Cambodia', 'Meas Chantha']])->map(fn ($s, $i) => Supplier::create(['business_id' => $bid, 'name' => $s[0], 'contact_name' => $s[1], 'email' => 'sales@supplier'.($i + 1).'.com', 'phone' => '855 12 000 '.str_pad((string) ($i + 1), 3, '0', STR_PAD_LEFT)]));
@@ -98,10 +98,10 @@ class DemoDataSeeder extends Seeder
         ];
         $brands = [];
         $products = [];
-        foreach ($seed as $i => [$name, $cat, $brand, $sup, $cost, $price, $stock, $reorder, $unit, $image, $description]) {
+        foreach ($seed as $i => [$name, $cat, $brand, $sup, $cost, $price, $quantity, $reorder, $unit, $image, $description]) {
             $brands[$brand] ??= Brand::create(['business_id' => $bid, 'name' => $brand, 'logo' => $brandLogos[$brand] ?? null, 'website' => $brandWebsites[$brand] ?? null, 'description' => "$brand official products", 'status' => 'active']);
             $p = Product::create(['business_id' => $bid, 'category_id' => $cats[$cat]->id, 'brand_id' => $brands[$brand]->id, 'supplier_id' => $sups[$sup]->id, 'name' => $name, 'sku' => 'SKU-'.(1001 + $i), 'barcode' => '885'.str_pad((string) (1000000 + $i * 7919), 10, '0', STR_PAD_LEFT), 'unit' => $unit, 'cost_price' => $cost, 'selling_price' => $price, 'reorder_level' => $reorder, 'image' => $image, 'description' => $description, 'status' => $i === 5 ? 'inactive' : 'active']);
-            Inventory::create(['business_id' => $bid, 'branch_id' => $branch->id, 'product_id' => $p->id, 'quantity' => $stock]);
+            $stock->target($p, $quantity);
             $products[] = $p;
         }
         $customers = collect(['Sok Dara', 'Chan Sophea', 'Kim Vanna', 'Ly Sreyneang', 'Heng Piseth', 'Meas Chantha', 'Pich Bopha', 'Ouk Rithy', 'Sam Sokha', 'Nguon Malis'])->map(fn ($n, $i) => Customer::create(['business_id' => $bid, 'name' => $n, 'email' => strtolower(str_replace(' ', '.', $n)).'@example.com', 'phone' => '855 '.mt_rand(10, 99).' '.mt_rand(100, 999).' '.mt_rand(100, 999), 'type' => $i % 4 === 1 ? 'wholesale' : 'retail', 'created_at' => now()->subDays(mt_rand(5, 120))]));
@@ -128,9 +128,13 @@ class DemoDataSeeder extends Seeder
                 $roll = mt_rand(1, 100);
                 $status = $roll <= 86 ? 'completed' : ($roll <= 94 ? 'pending' : 'cancelled');
                 $user = $cashiers->random();
-                $sale = Sale::create(['business_id' => $bid, 'branch_id' => $branch->id, 'customer_id' => mt_rand(1, 100) <= 75 ? $customers->random()->id : null, 'user_id' => $user->id, 'number' => 'ORD-'.(10000 + $seq++), 'subtotal' => $subtotal, 'discount' => $discount, 'discount_percent' => $discount ? 5 : 0, 'tax' => $tax, 'tax_rate' => 10, 'total' => $total, 'currency' => 'USD', 'exchange_rate' => 4047, 'total_in_currency' => $total, 'status' => $status, 'payment_status' => $status === 'completed' ? 'paid' : ($status === 'pending' ? 'unpaid' : 'refunded'), 'created_at' => $at, 'updated_at' => $at]);
+                $sale = Sale::create(['business_id' => $bid, 'branch_id' => $branch->id, 'customer_id' => mt_rand(1, 100) <= 75 ? $customers->random()->id : null, 'user_id' => $user->id, 'number' => 'ORD-'.(10000 + $seq++), 'subtotal' => $subtotal, 'discount' => $discount, 'discount_percent' => $discount ? 5 : 0, 'tax' => $tax, 'tax_rate' => 10, 'total' => $total, 'currency' => 'USD', 'exchange_rate' => 4047, 'total_in_currency' => $total, 'status' => $status, 'payment_status' => $status === 'completed' ? 'paid' : 'unpaid', 'created_at' => $at, 'updated_at' => $at]);
                 foreach ($lines as [$p, $qty, $line]) {
                     SaleItem::create(['sale_id' => $sale->id, 'product_id' => $p->id, 'name' => $p->name, 'sku' => $p->sku, 'quantity' => $qty, 'unit_price' => $p->selling_price, 'unit_cost' => $p->cost_price, 'line_total' => $line]);
+                    $stock->change($p, -$qty, 'out', 'Sale', $sale->number, $sale, $user->id, $at);
+                    if ($status === 'cancelled') {
+                        $stock->change($p, $qty, 'in', 'Order cancelled', $sale->number, $sale, $user->id, $at);
+                    }
                 }
                 if ($status === 'completed') {
                     Payment::create(['business_id' => $bid, 'payable_type' => Sale::class, 'payable_id' => $sale->id, 'user_id' => $user->id, 'method' => ['cash', 'cash', 'cash', 'card', 'bank_transfer', 'card', 'bank_transfer'][mt_rand(0, 6)], 'amount' => $total, 'received' => $total, 'currency' => 'USD', 'exchange_rate' => 4047, 'created_at' => $at]);
@@ -142,7 +146,7 @@ class DemoDataSeeder extends Seeder
                 Expense::create(['business_id' => $bid, 'branch_id' => $branch->id, 'user_id' => $cashiers->first()->id, 'reference' => 'EXP-'.str_pad((string) (3001 + Expense::withoutGlobalScopes()->count()), 5, '0', STR_PAD_LEFT), 'category' => $cat, 'amount' => mt_rand($lo * 100, $hi * 100) / 100, 'currency' => 'USD', 'exchange_rate' => 4047, 'payment_method' => 'bank_transfer', 'date' => now()->subDays($i * 20 + mt_rand(0, 9))->toDateString(), 'status' => 'approved']);
             }
         }
-        InventoryMovement::create(['business_id' => $bid, 'branch_id' => $branch->id, 'product_id' => $products[2]->id, 'user_id' => $cashiers->first()->id, 'type' => 'adjustment', 'quantity' => 12, 'quantity_after' => 36, 'reason' => 'Stock recount', 'reference' => 'ADJ-100']);
+        $stock->change($products[2], 12, 'adjustment', 'Stock recount', 'ADJ-100', null, $cashiers->first()->id, now()->subDay());
 
         $purchaseSeq = 1;
         $admin = User::where('business_id', $bid)->where('email', 'dara@sbs.com')->first();
@@ -186,8 +190,13 @@ class DemoDataSeeder extends Seeder
                     'unit_cost' => $p->cost_price,
                     'line_total' => $lineTotal,
                 ]);
+                if ($status === 'received') {
+                    $stock->change($p, $qty, 'in', 'Purchase received', $purchase->number, $purchase, $admin->id, $purchase->received_at);
+                }
             }
         }
+
+        $stock->save();
 
         $admins = User::where('business_id', $bid)->whereIn('email', ['sokha@sbs.com', 'dara@sbs.com'])->get();
         Notification::insert([

@@ -19,11 +19,11 @@ class HandleMailErrors
 
         try {
             $next($job);
-        } catch (TransportExceptionInterface $e) {
+        } catch (TransportExceptionInterface|EmailFailed $e) {
             $error = EmailFailed::from($e);
             Log::warning('Email not sent.', $this->facts($job, $start) + ['reason' => $error->reason, 'code' => $e->getCode()]);
 
-            if ($error->isPermanent()) {
+            if ($error->isPermanent() || $error->isUncertain()) {
                 $job->fail($error);
 
                 return;
