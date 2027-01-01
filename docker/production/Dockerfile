@@ -25,7 +25,8 @@ ENV COMPOSER_ALLOW_SUPERUSER=1
 COPY composer.json composer.lock ./
 RUN composer install --no-dev --no-scripts --no-autoloader --prefer-dist --no-interaction --no-progress
 COPY . .
-RUN composer dump-autoload --no-dev --optimize --no-scripts && php artisan package:discover --ansi
+RUN composer dump-autoload --no-dev --optimize --no-scripts && php artisan package:discover --ansi \
+    && chmod -R go-w .
 
 # ---------- Tests: the same PHP, with Composer and development packages (used by CI) ----------
 FROM base AS test
@@ -43,12 +44,15 @@ COPY --chmod=755 docker/production/healthcheck.sh /usr/local/bin/sbs-healthcheck
 RUN mv "$PHP_INI_DIR/php.ini-production" "$PHP_INI_DIR/php.ini"
 
 # The code belongs to root, so the running application cannot change it. Only storage/ and bootstrap/cache/ are writable.
+# The PHP image makes this folder writable for everybody, and some Composer packages do the same: the last line checks it.
 COPY --from=vendor /var/www/html /var/www/html
 RUN rm -rf tests docker docs .github phpunit*.xml \
     && mkdir -p storage/app/public storage/app/private storage/logs bootstrap/cache \
         storage/framework/cache/data storage/framework/sessions storage/framework/views \
     && ln -sfn /var/www/html/storage/app/public public/storage \
-    && chown -R www-data:www-data storage bootstrap/cache
+    && chown root:root . && chmod 755 . \
+    && chown -R www-data:www-data storage bootstrap/cache \
+    && test -z "$(find . ! -type l \( -perm -0002 -o ! -user root \) ! -path './storage*' ! -path './bootstrap/cache*')"
 
 # Given by docker/release/build.sh, so that everybody can see which code is inside
 ARG VERSION=dev REVISION=unknown
