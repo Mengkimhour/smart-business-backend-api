@@ -15,6 +15,12 @@ class ExpireBakongPayments extends Command
     {
         $count = $expiry->expirePending();
 
+        $late = $expiry->recheckClosed();
+
+        if ($late > 0) {
+            $this->warn("{$late} payment(s) arrived after the order was closed and need a review.");
+        }
+
         $this->info("Expired {$count} pending Bakong payment(s).");
 
         return self::SUCCESS;

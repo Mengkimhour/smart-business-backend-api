@@ -13,8 +13,8 @@ class User extends Authenticatable
     use HasApiTokens, Notifiable;
 
     protected $fillable = ['business_id', 'branch_id', 'role_id', 'name', 'email', 'phone', 'avatar', 'password', 'status', 'last_active_at'];
-    protected $hidden = ['password', 'remember_token'];
-    protected $casts = ['last_active_at' => 'datetime', 'password' => 'hashed'];
+    protected $hidden = ['password', 'remember_token', 'google_id'];
+    protected $casts = ['last_active_at' => 'datetime', 'password' => 'hashed', 'avatar' => \App\Casts\StoredImage::class];
 
     public function business(): BelongsTo { return $this->belongsTo(Business::class); }
     public function branch(): BelongsTo { return $this->belongsTo(Branch::class); }
@@ -36,9 +36,7 @@ class User extends Authenticatable
             return [];
         }
         if (in_array($this->role->slug, ['super_admin', 'super-admin'], true)) return ['*'];
-        if (!$this->relationLoaded('role.permissions')) {
-            $this->load('role.permissions');
-        }
+        $this->role->loadMissing('permissions');
         return $this->role->permissions->pluck('name')->all();
     }
 
@@ -50,6 +48,21 @@ class User extends Authenticatable
             if (in_array($p, $granted, true)) return true;
         }
         return false;
+    }
+
+    /** Email addresses are saved in lower case, so they are always compared the same way. */
+    public function setEmailAttribute(?string $value): void
+    {
+        $this->attributes['email'] = $value === null ? null : mb_strtolower(trim($value));
+    }
+
+    /** Find a user by email. Capital letters do not matter, also for accounts saved before this rule. */
+    public static function findByEmail(string $email): ?self
+    {
+        $email = mb_strtolower(trim($email));
+
+        return self::query()->whereRaw('LOWER(BTRIM(email)) = ?', [$email])
+            ->orderByRaw('CASE WHEN email = ? THEN 0 ELSE 1 END', [$email])->orderBy('id')->first();
     }
 
     public function isActive(): bool { return $this->status === 'active'; }

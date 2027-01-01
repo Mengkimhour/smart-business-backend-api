@@ -5,13 +5,14 @@ namespace App\Services;
 use App\Models\Branch;
 use App\Models\Inventory;
 use App\Models\InventoryMovement;
-use App\Models\Notification;
 use App\Models\Product;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class InventoryService
 {
+    public function __construct(private NotificationService $notifications) {}
+
     /**
      * Apply a signed quantity change for a product in a branch.
      *
@@ -149,53 +150,9 @@ class InventoryService
             ]);
 
             // Create a low-stock notification when necessary.
-            $this->notifyIfLow(
-                $product,
-                (float) $after
-            );
+            $this->notifications->stockChanged($product, $before, $after, $branch);
 
             return $movement;
         });
-    }
-
-    /**
-     * Create a notification when stock reaches or falls below
-     * the product reorder level.
-     */
-    private function notifyIfLow(
-        Product $product,
-        float $after
-    ): void {
-        $reorderLevel = (float) $product->reorder_level;
-
-        if ($after > $reorderLevel) {
-            return;
-        }
-
-        $title = $after <= 0
-            ? "Out of stock: {$product->name}"
-            : "Low stock: {$product->name}";
-
-        $exists = Notification::withoutGlobalScopes()
-            ->where('business_id', $product->business_id)
-            ->where('title', $title)
-            ->whereNull('read_at')
-            ->exists();
-
-        if ($exists) {
-            return;
-        }
-
-        Notification::create([
-            'business_id' => $product->business_id,
-            'type' => $after <= 0
-                ? 'danger'
-                : 'warning',
-            'title' => $title,
-            'message' => $after <= 0
-                ? 'Stock reached 0. Consider creating a purchase order.'
-                : "Only {$after} units left (reorder at {$product->reorder_level}).",
-            'link' => '/inventory',
-        ]);
     }
 }

@@ -114,6 +114,13 @@ final class ReviewedByMigrationSupport
         }
     }
 
+    /** True on a supported database when no payment has a saved reviewer. */
+    public static function canRollBackSafely(): bool
+    {
+        return in_array(DB::connection()->getDriverName(), ['pgsql', 'mysql'], true)
+            && ! DB::table('payments')->whereNotNull('reviewed_by')->exists();
+    }
+
     public static function down(): void
     {
         $driver = DB::connection()->getDriverName();

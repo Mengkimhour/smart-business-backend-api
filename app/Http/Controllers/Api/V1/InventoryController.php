@@ -8,7 +8,10 @@ use App\Models\Branch;
 use App\Models\InventoryMovement;
 use App\Models\Product;
 use App\Services\InventoryService;
+use App\Services\StockService;
 use App\Support\ApiResponse;
+use App\Support\BusinessTime;
+use App\Support\Search;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -19,7 +22,8 @@ use Illuminate\Validation\ValidationException;
 class InventoryController extends Controller
 {
     public function __construct(
-        private InventoryService $inventory
+        private InventoryService $inventory,
+        private StockService $stock
     ) {}
 
     /**
@@ -69,16 +73,15 @@ class InventoryController extends Controller
         $q = InventoryMovement::with([
             'product:id,name,sku,image',
             'user:id,name',
+            'branch:id,name',
         ]);
 
         if ($s = trim((string) $request->query('search'))) {
             $q->where(function ($w) use ($s) {
-                $w->where('reference', 'like', "%{$s}%")
-                    ->orWhere('reason', 'like', "%{$s}%")
-                    ->orWhereHas('product', function ($p) use ($s) {
-                        $p->where('name', 'like', "%{$s}%")
-                            ->orWhere('sku', 'like', "%{$s}%");
-                    });
+                $pattern = Search::pattern($s);
+                $w->where('reference', 'ilike', $pattern)
+                    ->orWhere('reason', 'ilike', $pattern)
+                    ->orWhereHas('product', fn ($p) => Search::apply($p, ['products.name', 'products.sku', 'products.barcode'], $s));
             });
         }
 
@@ -90,13 +93,12 @@ class InventoryController extends Controller
             $q->where('product_id', $productId);
         }
 
-        if ($from = $request->query('from')) {
-            $q->whereDate('created_at', '>=', $from);
+        if ($branchId = $request->query('branch_id')) {
+            $q->where('branch_id', $branchId);
         }
 
-        if ($to = $request->query('to')) {
-            $q->whereDate('created_at', '<=', $to);
-        }
+        $dates = $request->validate(['from' => ['nullable', 'date_format:Y-m-d'], 'to' => ['nullable', 'date_format:Y-m-d']]);
+        BusinessTime::whereDays($q, 'created_at', $dates['from'] ?? null, $dates['to'] ?? null);
 
         $sortBy = in_array(
             $request->query('sort_by'),
@@ -110,7 +112,7 @@ class InventoryController extends Controller
             ? 'asc'
             : 'desc';
 
-        $q->orderBy($sortBy, $sortDir);
+        $q->orderBy($sortBy, $sortDir)->orderBy('id', $sortDir);
 
         $perPage = min(
             500,
@@ -124,6 +126,8 @@ class InventoryController extends Controller
                 'product_name' => $m->product?->name,
                 'product_sku' => $m->product?->sku,
                 'product_image' => $m->product?->image,
+                'branch_id' => $m->branch_id,
+                'branch_name' => $m->branch?->name,
                 'type' => $m->type,
                 'qty' => (float) $m->quantity,
                 'quantity_after' => (float) $m->quantity_after,
@@ -145,7 +149,7 @@ class InventoryController extends Controller
         $data = $request->validate([
             'product_id' => ['required', 'integer', 'min:1'],
             'type' => ['required', 'in:in,out'],
-            'qty' => ['required', 'numeric', 'gt:0'],
+            'qty' => ['required', 'numeric', 'gt:0', 'regex:/^\d{1,9}(\.\d{1,3})?$/'],
             'reason' => ['nullable', 'string', 'max:255'],
             'branch_id' => ['nullable', 'integer', 'min:1'],
         ]);
@@ -184,7 +188,7 @@ class InventoryController extends Controller
                 $branch->id,
                 $delta,
                 'adjustment',
-                $data['reason'] ?: 'Manual adjustment',
+                ($data['reason'] ?? null) ?: 'Manual adjustment',
                 'ADJ-' . now()->format('ymdHis'),
                 $request->user()->id
             );
@@ -201,153 +205,17 @@ class InventoryController extends Controller
         );
     }
 
-    public function transfer(Request $request)
-    {
-        $data = $request->validate([
-            'source_branch_id' => ['required', 'integer', 'min:1', 'different:destination_branch_id'],
-            'destination_branch_id' => ['required', 'integer', 'min:1', 'different:source_branch_id'],
-            'items' => ['required', 'array', 'min:1'],
-            'items.*.product_id' => ['required', 'integer', 'min:1'],
-            'items.*.quantity' => ['required', 'numeric', 'gt:0'],
-            'note' => ['nullable', 'string', 'max:500'],
-        ]);
-
-        $source = $this->resolveBranch($request, (int) $data['source_branch_id']);
-        $destination = $this->resolveBranch($request, (int) $data['destination_branch_id']);
-        $reference = 'TRF-' . now()->format('ymdHis') . '-' . substr((string) $request->user()->id, 0, 3);
-
-        DB::transaction(function () use ($data, $source, $destination, $reference, $request) {
-            foreach ($data['items'] as $item) {
-                $product = Product::findOrFail((int) $item['product_id']);
-                $quantity = number_format((float) $item['quantity'], 3, '.', '');
-
-                $this->inventory->move(
-                    $product,
-                    $source->id,
-                    '-' . $quantity,
-                    'out',
-                    'Inventory transfer to ' . $destination->name . ($data['note'] ? ': ' . $data['note'] : ''),
-                    $reference,
-                    $request->user()->id
-                );
-                $this->inventory->move(
-                    $product,
-                    $destination->id,
-                    $quantity,
-                    'in',
-                    'Inventory transfer from ' . $source->name . ($data['note'] ? ': ' . $data['note'] : ''),
-                    $reference,
-                    $request->user()->id
-                );
-            }
-        });
-
-        return ApiResponse::success(
-            $this->transferPayload($reference, $request),
-            'Inventory transfer created',
-            201
-        );
-    }
-
-    public function transfers(Request $request)
-    {
-        $references = InventoryMovement::query()
-            ->where('reference', 'like', 'TRF-%')
-            ->with(['branch:id,name,code', 'product:id,name,sku,image'])
-            ->orderByDesc('created_at')
-            ->get()
-            ->groupBy('reference');
-
-        $data = $references->map(function ($movements, $reference) use ($request) {
-            return $this->transferPayload((string) $reference, $request, $movements);
-        })->values();
-
-        return ApiResponse::success($data);
-    }
-
-    public function transferShow(Request $request, string $id)
-    {
-        $payload = $this->transferPayload($id, $request);
-        if (!$payload) {
-            abort(404, 'Transfer not found');
-        }
-        return ApiResponse::success($payload);
-    }
-
-    private function transferPayload(string $reference, Request $request, ?\Illuminate\Support\Collection $provided = null): ?array
-    {
-        $movements = $provided ?: InventoryMovement::with([
-            'branch:id,name,code',
-            'product:id,name,sku,image',
-        ])
-            ->where('reference', $reference)
-            ->orderBy('id')
-            ->get();
-
-        if ($movements->isEmpty()) {
-            return null;
-        }
-
-        $out = $movements->firstWhere('type', 'out');
-        $in = $movements->firstWhere('type', 'in');
-        $first = $movements->first();
-
-        $items = $movements
-            ->filter(fn ($movement) => $movement->type === 'out')
-            ->map(fn ($movement) => [
-                'product_id' => $movement->product_id,
-                'product_name' => $movement->product?->name,
-                'product_sku' => $movement->product?->sku,
-                'quantity' => (float) $movement->quantity * -1,
-            ])
-            ->values();
-
-        return [
-            'id' => $reference,
-            'reference' => $reference,
-            'source_branch' => $out?->branch ? ['id' => $out->branch->id, 'name' => $out->branch->name, 'code' => $out->branch->code] : null,
-            'destination_branch' => $in?->branch ? ['id' => $in->branch->id, 'name' => $in->branch->name, 'code' => $in->branch->code] : null,
-            'source_branch_id' => $out?->branch_id,
-            'destination_branch_id' => $in?->branch_id,
-            'items' => $items,
-            'note' => $first->reason ? preg_split('/: /', $first->reason, 2)[1] ?? null : null,
-            'status' => 'completed',
-            'date' => $first->created_at,
-            'created_at' => $first->created_at,
-        ];
-    }
-
-    /**
-     * List products with stock at or below reorder level.
-     */
+    /** Active products with total stock at or below the reorder level. */
     public function lowStock(Request $request)
     {
-        $businessId = $request->user()->business_id;
+        return ApiResponse::success(ApiResource::collection(
+            $this->stock->low($request->user()->business_id)->get()
+        ));
+    }
 
-        $sub = DB::table('inventory')
-            ->select('product_id')
-            ->selectRaw('COALESCE(SUM(quantity), 0) AS stock')
-            ->where('business_id', $businessId)
-            ->groupBy('product_id');
-
-        $items = Product::where('products.status', 'active')
-            ->select('products.*')
-            ->selectRaw('COALESCE(inv.stock, 0) AS stock')
-            ->leftJoinSub(
-                $sub,
-                'inv',
-                'inv.product_id',
-                '=',
-                'products.id'
-            )
-            ->whereRaw(
-                'COALESCE(inv.stock, 0) <= products.reorder_level'
-            )
-            ->orderBy('stock')
-            ->get();
-
-        return ApiResponse::success(
-            ApiResource::collection($items)
-        );
+    /** Totals for the cards at the top of the inventory page. */
+    public function summary(Request $request)
+    {
+        return ApiResponse::success($this->stock->summary($request->user()->business_id));
     }
 }

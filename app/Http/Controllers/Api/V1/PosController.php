@@ -5,9 +5,14 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\CheckoutRequest;
 use App\Models\Sale;
+use App\Services\ActivityLogger;
+use App\Services\Bakong\BakongPaymentService;
 use App\Services\SaleService;
 use App\Support\ApiResponse;
+use App\Support\BusinessTime;
+use App\Support\Search;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 /** Point of sale: checkout, order management, order status updates. */
 class PosController extends Controller
@@ -50,14 +55,13 @@ class PosController extends Controller
             'branch:id,name',
             'items:id,sale_id,product_id,name,sku,quantity,unit_price,unit_cost,line_total',
             'payments'
-        );
+        )->withSum('refunds', 'total');
 
         if ($s = trim((string) $request->query('search'))) {
+            $pattern = Search::pattern($s);
             $q->where(fn ($w) => $w
-                ->where('number', 'like', "%$s%")
-                ->orWhereHas('customer', fn ($c) => $c
-                    ->where('name', 'like', "%$s%")
-                )
+                ->where('number', 'ilike', $pattern)
+                ->orWhereHas('customer', fn ($c) => $c->where('name', 'ilike', $pattern))
             );
         }
 
@@ -72,28 +76,27 @@ class PosController extends Controller
             }
         }
 
-        if ($from = $request->query('from')) {
-            $q->whereDate('created_at', '>=', $from);
+        if ($request->boolean('payment_review')) {
+            $q->whereHas('payments', fn ($p) => $p->where('status', 'needs_review'));
         }
 
-        if ($to = $request->query('to')) {
-            $q->whereDate('created_at', '<=', $to);
-        }
+        $dates = $request->validate(['from' => ['nullable', 'date_format:Y-m-d'], 'to' => ['nullable', 'date_format:Y-m-d']]);
+        BusinessTime::whereDays($q, 'created_at', $dates['from'] ?? null, $dates['to'] ?? null);
 
         $sort = in_array(
             $request->query('sort_by'),
-            ['number', 'total', 'status', 'created_at'],
+            ['id', 'number', 'total', 'status', 'created_at'],
             true
         ) ? $request->query('sort_by') : 'created_at';
 
         $q->orderBy(
             $sort,
             $request->query('sort_dir') === 'asc' ? 'asc' : 'desc'
-        );
+        )->orderByDesc('id');
 
         return ApiResponse::paginated(
             $q->paginate(
-                min(500, (int) $request->query('per_page', 10))
+                min(500, max(1, (int) $request->query('per_page', 10)))
             )->through(fn ($s) => $this->receipt($s))
         );
     }
@@ -140,35 +143,7 @@ class PosController extends Controller
                 $request->user()
             );
         } elseif (isset($data['status'])) {
-            $hasQrPayment = $sale->payments->contains(
-                fn ($payment) => $payment->method === 'qr'
-            );
-
-            $hasVerifiedQrPayment = $sale->payments->contains(
-                fn ($payment) =>
-                    $payment->method === 'qr'
-                    && $payment->status === 'paid'
-                    && $payment->paid_at !== null
-            );
-
-            if (
-                $hasQrPayment
-                && $data['status'] === 'completed'
-                && !(
-                    $sale->payment_status === 'paid'
-                    && $sale->status === 'completed'
-                    && $hasVerifiedQrPayment
-                )
-            ) {
-                abort(
-                    422,
-                    'QR payment must be verified before completing this sale.'
-                );
-            }
-
-            $sale->update([
-                'status' => $data['status'],
-            ]);
+            $sale = $this->sales->changeStatus($sale, $data['status'], $request->user());
         }
 
         return ApiResponse::success(
@@ -185,17 +160,38 @@ class PosController extends Controller
         );
     }
 
+    /** Record that an unpaid order was paid by cash, card or bank transfer. */
+    public function markPaid(Request $request, int $id)
+    {
+        $data = $request->validate([
+            'method' => ['required', 'in:cash,card,bank_transfer'],
+            'reference' => ['nullable', 'string', 'max:80'],
+        ]);
+
+        $sale = $this->sales->markPaid(Sale::findOrFail($id), $request->user(), $data['method'], $data['reference'] ?? null);
+
+        return ApiResponse::success(
+            $this->receipt($sale->fresh('customer', 'user', 'branch', 'items', 'payments')),
+            'Order marked as paid'
+        );
+    }
+
+    /** What the POS needs to know before a sale: can this server take QR payments? */
+    public function config(Request $request, BakongPaymentService $bakong)
+    {
+        return ApiResponse::success([
+            'qr' => $bakong->availability($request->user()->business),
+        ]);
+    }
+
     public function destroy(int $id)
     {
-        $sale = Sale::findOrFail($id);
+        $sale = Sale::with('payments')->findOrFail($id);
 
-        abort_if(
-            $sale->status !== 'cancelled',
-            422,
-            'Only cancelled orders can be deleted.'
-        );
+        abort_if($sale->status !== 'cancelled', 422, 'Only cancelled orders can be deleted.');
+        abort_if($this->hasOpenPayment($sale), 409, 'The payment of this order still needs a review.');
 
-        $sale->delete();
+        $this->deleteCancelled($sale);
 
         return ApiResponse::success(null, 'Deleted');
     }
@@ -207,17 +203,36 @@ class PosController extends Controller
             'ids.*' => ['integer'],
         ])['ids'];
 
-        $q = Sale::whereIn('id', $ids)
-            ->where('status', 'cancelled');
-
-        $count = $q->count();
-
-        $q->get()->each->delete();
-
-        return ApiResponse::success(
-            ['deleted' => $count],
-            'Deleted'
+        $sales = Sale::with('payments')->whereIn('id', $ids)->get();
+        [$deletable, $kept] = $sales->partition(
+            fn (Sale $sale) => $sale->status === 'cancelled' && ! $this->hasOpenPayment($sale)
         );
+
+        $deletable->each(fn (Sale $sale) => $this->deleteCancelled($sale));
+
+        return ApiResponse::success([
+            'deleted' => $deletable->count(),
+            'skipped' => $kept->map(fn (Sale $sale) => [
+                'id' => $sale->id, 'name' => $sale->number, 'reason' => 'Only cancelled orders can be deleted.',
+            ])->values(),
+        ], $deletable->count().' deleted, '.$kept->count().' not deleted');
+    }
+
+    private function hasOpenPayment(Sale $sale): bool
+    {
+        return $sale->payments->contains(fn ($payment) => $payment->status === 'needs_review');
+    }
+
+    /** The order goes away together with its payments. A short summary stays in the activity log. */
+    private function deleteCancelled(Sale $sale): void
+    {
+        DB::transaction(function () use ($sale) {
+            ActivityLogger::record('order.deleted', $sale, [
+                'number' => $sale->number, 'total' => $sale->total, 'payment_status' => $sale->payment_status,
+            ]);
+            $sale->payments()->delete();
+            $sale->delete();
+        });
     }
 
     /**
@@ -247,6 +262,7 @@ class PosController extends Controller
             'branch_name' => $s->branch?->name,
 
             'items' => $s->items->map(fn ($i) => [
+                'id' => $i->id,
                 'product_id' => $i->product_id,
                 'name' => $i->name,
                 'sku' => $i->sku,
@@ -268,6 +284,7 @@ class PosController extends Controller
 
             'payment_method' => $pay?->method,
             'payment_id' => $pay?->id,
+            'payment_record_status' => $pay?->status,
 
             ...(
                 $includeQrData
@@ -281,7 +298,9 @@ class PosController extends Controller
                     : []
             ),
 
-            'received' => $pay
+            // "received" and "change" are in the payment currency, not in USD.
+            'payment_currency' => $pay?->currency ?? $s->currency,
+            'received' => $pay && $pay->received !== null
                 ? (float) $pay->received
                 : null,
 
@@ -291,6 +310,7 @@ class PosController extends Controller
 
             'status' => $s->status,
             'payment_status' => $s->payment_status,
+            'refunded_total' => (float) ($s->refunds_sum_total ?? $s->refunds()->sum('total')),
             'created_at' => $s->created_at,
         ];
     }

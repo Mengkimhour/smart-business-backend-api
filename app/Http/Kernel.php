@@ -33,6 +33,8 @@ class Kernel extends HttpKernel
         'throttle' => \Illuminate\Routing\Middleware\ThrottleRequests::class,
         'permission' => \App\Http\Middleware\EnsurePermission::class,
         'writes' => \App\Http\Middleware\ThrottleWrites::class,
+        'active' => \App\Http\Middleware\EnsureActiveUser::class,
+        'fresh.reports' => \App\Http\Middleware\ForgetReportCache::class,
         'load.perms' => \App\Http\Middleware\LoadUserPermissions::class,
     ];
 }

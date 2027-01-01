@@ -16,6 +16,7 @@ class UserInvitation extends Model
         'business_id',
         'email',
         'role_id',
+        'branch_id',
         'token_hash',
         'expires_at',
         'accepted_at',
@@ -34,6 +35,11 @@ class UserInvitation extends Model
     public function role(): BelongsTo
     {
         return $this->belongsTo(Role::class);
+    }
+
+    public function branch(): BelongsTo
+    {
+        return $this->belongsTo(Branch::class);
     }
 
     public function inviter(): BelongsTo

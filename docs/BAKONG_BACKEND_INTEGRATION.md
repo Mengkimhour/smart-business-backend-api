@@ -1,76 +1,51 @@
-﻿# Bakong Backend Integration
+# Bakong QR payments (KHQR)
 
-## 1. Existing architecture discovered
+> **Not ready for real money.** The code was tested only with a fake gateway and with prepared answers. Nobody has made a payment with a real Bakong app yet, because that needs a token and a merchant account from the National Bank of Cambodia. Keep QR payments off in production until the [live test](#live-test-before-you-switch-it-on) was successful.
 
-Backend payment stack (Laravel 10, PostgreSQL):
-- Contract: app/Contracts/BakongGateway.php — createKhqr(amount, currency, reference, Business), checkPayment(qrMd5).
-- Providers: app/Services/Bakong/MockBakongGateway.php (default), RealBakongGateway.php (disabled unless BAKONG_DRIVER=sit + local), UnavailableBakongGateway.php.
-- Provider wiring: app/Providers/BakongServiceProvider.php — testing env always Mock; driver mock → Mock; sit+local → Real; otherwise throws.
-- Confirmation: app/Services/Bakong/MockPaymentConfirmationService.php (mock only).
-- Expiry: app/Services/Bakong/BakongPaymentExpiryService.php (pending → paid/expired, inventory restore).
-- Controller: app/Http/Controllers/Api/V1/PaymentController.php (index/show/mockConfirm).
-- Command: app/Console/Commands/ExpireBakongPayments.php signature bakong:expire-pending.
-- Account verification: app/Services/Bakong/MockBakongAccountVerifier.php (always mock).
+## Modes
 
-## 2. Mock implementation (IMPLEMENTED)
-- Mock gateway validates amount/currency/reference, returns MOCK-KHQR payload with md5, expires_at +5 min.
-- checkPayment returns pending by default.
-- simulateSuccessfulPayment only for exact reference/amount/currency.
-- Mock confirmation only allowed local/testing with driver mock (404 otherwise).
+| `BAKONG_DRIVER` | Where it works | What it does |
+| --- | --- | --- |
+| `mock` (default) | `local`, `testing` | Fake codes. Every page and receipt says that it is a test. |
+| `sit` | `local`, `staging` | Real KHQR codes, checked on the Bakong test system. Needs `BAKONG_TOKEN`. |
+| `production` | `production`, and only with `BAKONG_PRODUCTION_ENABLED=true` | Real money. Never verified. |
 
-## 3. Gateway architecture (IMPLEMENTED, provider isolated)
-- Interface-based; services receive BakongGateway via DI.
-- RealBakongGateway exists but is disabled by default and restricted to SIT host when enabled.
-- Real gateway uses KHQR package to generate individual KHQR and POSTs to SIT /v1/check_transaction_by_md5 with token from config(services.bakong.token).
-- Note: `RealBakongGateway::checkPayment()` is invoked by `BakongPaymentExpiryService` when the SIT driver is active. Mock remains the default. The real provider API path has not been successfully verified against an authorized provider environment; tests in this repository use mocks/fakes and do not establish real SIT connectivity.
-- Note: `RealBakongGateway` uses a hardcoded SIT host. Configured-host validation does not mean arbitrary hosts or production hosts are supported. Production integration is not ready.
+Every other combination switches QR off. Cash, card and bank transfer always work, also when the Bakong settings are wrong. `GET /pos/config` tells the POS whether QR is available and why not.
 
-## 4. QR type support
-- Real gateway generates dynamic individual KHQR (BakongKHQR::generateIndividual) with billNumber=reference and expiration.
-- Mock gateway generates MOCK-KHQR (not a real Bakong QR).
-- Static QR verification: NOT implemented; if configured QR cannot be verified, treat as unsupported (UNVERIFIED/UNSUPPORTED).
+Each business must also fill in **Settings → General → Bakong QR payment**: account ID, merchant name and city.
 
-## 5. Open API requirements (UNVERIFIED in this repo)
-- Token from config services.bakong.token (env BAKONG_TOKEN assumed).
-- Base URL config services.bakong.base_url; restricted to https://sit-api-bakong.nbc.gov.kh.
-- Endpoints used: /v1/check_transaction_by_md5 (POST, md5). No other endpoints invented.
-- Sandbox vs production: only SIT URL hardcoded; production host not configured.
+## How a payment works
 
-## 6. Verification lifecycle
-- States: pending, paid, expired, (failed/uncertain handled in service), refunded, cancelled (DB constraints).
-- Expiry job: pending QR payments past expired_at; re-verifies via checkPayment; paid only if matchesExpectedPayment (amount/currency/account/hash); otherwise expire + restore inventory.
-- Idempotent confirmation; duplicate transaction hash unique at DB.
+1. The POS creates the order: status `pending`, payment `unpaid`. The stock is reserved. The order is not revenue yet.
+2. The customer scans the code. It is valid for 5 minutes.
+3. The POS asks `POST /payments/{id}/check` every few seconds. The server asks the bank by the MD5 of the code.
+4. The payment is accepted only when amount, currency, receiving account and code are all the same. One bank transaction can be used only once.
+5. The scheduler (`bakong:expire-pending`, every minute) checks open payments:
+   - paid: the order is completed
+   - surely not paid and expired: the order is cancelled and the stock comes back
+   - no clear answer `BAKONG_REVIEW_AFTER_MINUTES` (30) after the end: status `needs_review`
+6. A manager (`payments.approve` or `payments.reject`) decides about `needs_review` in **Orders → Review payment**, after a look at the bank account. An approval needs the bank reference and a note.
 
-## 7. Manual fallback (IMPLEMENTED, mock mode)
-- mockConfirm endpoint allows authorized cashier manual confirmation in local/testing with driver mock.
-- Recorded as MOCK- transaction hash; distinguishable from provider verification (no provider-verified path active).
+A QR order cannot be marked as paid by hand. Before an open QR order is cancelled, the server asks the bank once more.
 
-## 8. Database changes
-- payments.transaction_hash unique.
-- payments.qr_md5, qr_data, qr_reference, expired_at, bakong fields on businesses.
-- Status check constraints (sales, payments).
-- No destructive changes made in this audit.
+## Code
 
-## 9. Security considerations
-- Business tenant scoping on payments, sales, inventory.
-- Row locking in confirmation/expiry.
-- No secrets in logs (exception class/message only).
-- Mock mode forced in tests.
+| File | Task |
+| --- | --- |
+| `app/Services/Bakong/BakongPaymentService.php` | Is QR available, check, cancel, review |
+| `app/Services/Bakong/RealBakongGateway.php` | Bakong API (`sit` and `production`). Only the two official hosts are allowed. |
+| `app/Services/Bakong/MockBakongGateway.php` | Fake gateway |
+| `app/Services/Bakong/BakongPaymentExpiryService.php` | Work of the scheduler |
+| `tests/Feature/QrPaymentLifecycleTest.php` | Tests with a fake gateway and prepared bank answers |
 
-## 10. Tests and verification
-- Focused suites run: PaymentBusinessScopingTest (5/5), NotificationMarkReadTest (7/7), ExpenseUserTenantIsolationTest (2/2), ReportTenantCacheIsolationTest + ResourceUserTenantAssignmentTest (14/14), Phase10DashboardTest (10/10).
-- BakongPaymentConfirmationTest full run not completed due to environment deadlock/cache permission.
+## Live test before you switch it on
 
-## 11. Features still disabled / requires authorization
-- RealBakongGateway: DISABLED by default; requires SIT credentials and local env.
-- Provider verification: PREPARED but disabled (checkPayment implemented for SIT only; never invoked in tests).
-- Static QR automatic verification: UNSUPPORTED.
-- Production Bakong endpoint: not configured.
-- Real-money transactions: not performed.
+See [BAKONG_INTEGRATION_REQUIREMENTS.md](BAKONG_INTEGRATION_REQUIREMENTS.md) for what you need from the bank.
 
-## 12. Remaining steps before authorized real integration
-- Obtain official Bakong Open API authorization and token.
-- Confirm supported QR type (dynamic KHQR) and verification endpoint contracts.
-- Implement provider verification state machine and audit fields.
-- Add integration tests using Http::fake only.
-- Security review of token storage and rotation.
+1. On a staging server set `APP_ENV=staging`, `BAKONG_DRIVER=sit`, `BAKONG_TOKEN`, and the merchant details. Start the scheduler.
+2. Pay a small amount in USD and one in KHR with a Bakong app. The POS must change to paid without any click.
+3. Let one code expire without a payment. The order must be cancelled and the stock must come back.
+4. Pay in the last seconds of a code, and close the POS before the answer. The order must still be completed.
+5. Stop the network of the server for some minutes during a payment. The payment must end as paid or in the review list, never as cancelled.
+6. Compare every payment with the bank statement.
+7. Only then set `BAKONG_DRIVER=production`, `BAKONG_BASE_URL=https://api-bakong.nbc.gov.kh` and `BAKONG_PRODUCTION_ENABLED=true`, and repeat step 2 with a very small real amount.
