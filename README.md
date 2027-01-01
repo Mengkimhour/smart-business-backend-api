@@ -188,7 +188,7 @@ See [docs/BACKUP.md](docs/BACKUP.md). To go back after a failed update, install 
 | Discount above the limit, or wholesale prices without `sales.wholesale` | A manager signs in at the till. The approval works once, for 10 minutes. | |
 | Cancel a paid order | `orders.cancel` (manager, admin, owner). A cashier sends a request with a reason. | **Roles** |
 | Work in every branch | `branches.all` (owner, admin, accountant, auditor). Everybody else sees and changes only the own branch. Stock may be sent from the own branch to another one. | **Roles** |
-| See cost prices, profit and stock value | `products.cost` (owner, admin, manager, accountant, auditor, purchasing) | **Roles** |
+| See cost prices, profit and stock value | `products.cost` (owner, admin, manager, accountant, auditor, purchasing, inventory) | **Roles** |
 
 Ask your accountant to confirm the tax rule before you use the reports for a tax declaration.
 
