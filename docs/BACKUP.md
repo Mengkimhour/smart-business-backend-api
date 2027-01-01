@@ -7,7 +7,7 @@ The service `backup` saves the database and the uploaded pictures every day at 0
 1. `pg_dump` makes a compressed dump, and `tar` packs the pictures.
 2. Both are read back and get a checksum. Only then does the folder get its name, so an incomplete backup never looks like a good one.
 3. Sunday's backup is also kept under `weekly/`, and the one of the first day of a month under `monthly/`.
-4. Old backups are removed: 7 daily, 4 weekly and 3 monthly ones stay (`BACKUP_KEEP_*`). If today's backup failed, nothing is removed.
+4. Old backups are removed: everything of the newest 7 days stays, and 4 weekly and 3 monthly ones (`BACKUP_KEEP_*`). Extra backups on the same day never push out older days. If today's backup failed, nothing is removed.
 5. With `BACKUP_REMOTE` the backup is copied to another computer and compared.
 
 The folder `BACKUP_PATH` (`/var/backups/sbs`) is not a Docker volume, so `docker compose down --volumes` cannot delete it. Files can be read by root only.
@@ -63,7 +63,7 @@ docker run --rm -v sbs_uploads:/to -v "$PWD/restored:/from:ro" alpine sh -c 'cp 
 3. `sbs up -d --wait postgres backup`, then restore the database and the pictures as above.
 4. `sbs up -d --wait`, get a new certificate (step 4), and change the DNS record.
 
-At most one day of sales is lost (the time since the last backup). For less, run `backup.sh` more often with cron; manual backups count as daily ones, so raise `BACKUP_KEEP_DAILY` too.
+At most one day of sales is lost (the time since the last backup). For less, run `backup.sh` more often with cron; all of them stay for 7 days, so look at the free disk space.
 
 ## Development
 

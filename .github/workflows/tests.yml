@@ -110,5 +110,15 @@ jobs:
           stack exec -T backup backup.sh
           newest=$(stack exec -T backup ls /backups/daily | tail -n 1)
           stack exec -T backup restore.sh verify "daily/$newest"
+      - name: Extra backups do not push out older days, and a second copy is compared
+        run: |
+          docker compose -f compose.production.yaml --env-file .env.production exec -T -e BACKUP_DIR=/tmp/keep -e BACKUP_REMOTE=:local:/tmp/second backup sh -eu -c '
+            for day in 01 02 03 04 05 06 07 08; do mkdir -p "/tmp/keep/daily/2020-01-${day}_020000"; done
+            for month in 01 02 03; do mkdir -p "/tmp/keep/monthly/2020-${month}-01_020000"; done
+            for i in 1 2 3 4; do backup.sh; sleep 1; done
+            test "$(ls /tmp/keep/daily | cut -c1-10 | sort -u | wc -l)" = 7
+            test "$(ls /tmp/keep/daily | wc -l)" = 10
+            test "$(ls /tmp/keep/monthly | wc -l)" = 3
+            test "$(ls /tmp/second | wc -l)" = 4'
       - if: always()
         run: docker compose -f compose.production.yaml --env-file .env.production down --volumes

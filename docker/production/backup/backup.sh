@@ -38,7 +38,8 @@ target="$DIR/daily/$stamp"
 mv "$work" "$target"
 
 # The same files again under weekly/ (Sunday) and monthly/ (day 1). Hard links need no extra space.
-copy_to() { mkdir -p "$DIR/$1" && cp -al "$target" "$DIR/$1/$stamp"; }
+# Only the first backup of that day, so that extra backups do not push older weeks and months out.
+copy_to() { ls -d "$DIR/$1/$(date +%F)"_* >/dev/null 2>&1 || cp -al "$target" "$DIR/$1/$stamp"; }
 [ "$(date +%u)" = 7 ] && copy_to weekly
 [ "$(date +%d)" = 01 ] && copy_to monthly
 # The first backup is also the first weekly and monthly one
@@ -48,10 +49,15 @@ copy_to() { mkdir -p "$DIR/$1" && cp -al "$target" "$DIR/$1/$stamp"; }
 date +%s >"$DIR/last-success"
 log "saved $target ($(du -sh "$target" | cut -f1))"
 
-# Only folders with a backup name are ever removed, oldest first, and always fewer than all of them
+# Only folders with a backup name are ever removed, and everything of the newest days stays.
+# Days are counted, not folders: three backups on one day are still one day.
 prune() {
     keep=$(number "$2" "$3")
-    find "$DIR/$1" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{6}$' | sort -r | tail -n +"$((keep + 1))" | while read -r old; do
+    names=$(find "$DIR/$1" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{6}$' || true)
+    oldest_day=$(echo "$names" | cut -c1-10 | sort -ru | sed -n "${keep}p")
+    [ -n "$oldest_day" ] || return 0
+    echo "$names" | sort | awk -v day="$oldest_day" 'substr($0, 1, 10) < day' | while read -r old; do
+        [ -n "$old" ] || continue
         rm -rf "${DIR:?}/$1/$old"
         log "removed $1/$old (keeps the newest $keep)"
     done
