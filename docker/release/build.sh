@@ -16,10 +16,11 @@ for project in "$backend" "$frontend"; do
 done
 mkdir -p "$out"
 
+# --pull and --no-cache: a release always gets the newest security fixes.
 # One plain image for one processor type: "docker load" of every Docker version reads it
 image() { # name, project, more options...
     local name="$1" project="$2"; shift 2
-    docker buildx build --load --platform "$platform" --provenance=false --sbom=false \
+    docker buildx build --load --pull --no-cache --platform "$platform" --provenance=false --sbom=false \
         --build-arg VERSION="$version" --build-arg REVISION="$(git -C "$project" rev-parse HEAD)" \
         --tag "$name:$version" "$@"
 }
