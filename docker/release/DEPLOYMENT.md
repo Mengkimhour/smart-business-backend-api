@@ -227,7 +227,7 @@ Always change the frontend and the backend together. The page is away for some s
    am exec -T postgres pg_restore --exit-on-error --no-owner --role=sbs_app -U postgres -d sbs < old.dump
    am up -d --wait
    docker run --rm -u 0 -v angkor-mart_uploads:/to -v "$PWD/public:/from:ro" postgres:16-alpine sh -c 'mkdir -p /to/public && cp -a /from/. /to/public/ && chown -R 82:82 /to'
-   am exec backend php artisan data:reconcile     # lists old records that need a person, changes nothing
+   am exec backend php artisan data:reconcile     # changes nothing; DATA_RECONCILIATION.md explains each result
    ```
 
 ## 13. Daily work

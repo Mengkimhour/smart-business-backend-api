@@ -43,5 +43,6 @@ for job in $(jobs -p); do wait "$job"; done
 for file in compose.production.yaml .env.production.example DEPLOYMENT.md; do
     sed "s/1\.0\.0/$version/g" "$backend/docker/release/$file" > "$out/$file"
 done
-(cd "$out" && sha256sum "angkor-mart-"*"-$version.tar.gz" compose.production.yaml .env.production.example DEPLOYMENT.md > SHA256SUMS)
+cp "$backend/docs/DATA_RECONCILIATION.md" "$out/"
+(cd "$out" && sha256sum "angkor-mart-"*"-$version.tar.gz" compose.production.yaml .env.production.example DEPLOYMENT.md DATA_RECONCILIATION.md > SHA256SUMS)
 ls -lh "$out"
