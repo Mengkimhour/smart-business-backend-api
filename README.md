@@ -1,6 +1,6 @@
 # Smart Business System: backend API
 
-Laravel 10 REST API for sales (POS), orders, refunds, inventory, purchases, expenses and reports.
+Laravel 13 REST API for sales (POS), orders, refunds, inventory, purchases, expenses and reports.
 The web page is in a separate project: `smart-business-frontend`.
 
 - [Requirements](#requirements)
@@ -16,7 +16,7 @@ The web page is in a separate project: `smart-business-frontend`.
 
 ## Requirements
 
-- Docker with Docker Compose, **or** PHP 8.2 or newer (`pdo_pgsql`, `mbstring`, `intl`, `gd`, `bcmath`) and Composer 2
+- Docker with Docker Compose, **or** PHP 8.3 or newer (`pdo_pgsql`, `mbstring`, `intl`, `gd`, `bcmath`, `zip`; `pcntl` for the worker) and Composer 2
 - PostgreSQL 16. MySQL and SQLite are not supported.
 
 ## Start on your computer
@@ -52,6 +52,8 @@ Without Docker: install PostgreSQL 16, set `DB_HOST=127.0.0.1` in `.env`, then r
 | `FRONTEND_URL` | Public address of the web page. Used for CORS, password emails and Google sign-in. |
 | `BUSINESS_TIMEZONE` | Reports calculate days in this timezone (`Asia/Phnom_Penh`). |
 | `DB_*` | PostgreSQL connection. |
+| `TRUSTED_PROXIES` | Proxies that may tell the real address of a visitor. Empty: none. |
+| `LOG_DAILY_DAYS` | How long files in `storage/logs` stay (14 days). |
 | `CACHE_DRIVER` | `database`. Use a shared cache when you run more than one server. |
 | `API_REQUESTS_PER_MINUTE` | Limit for one signed-in user (300). |
 | `SIGN_IN_REQUESTS_PER_MINUTE` | Limit for sign-ins and password resets from one address (20). |
@@ -108,7 +110,7 @@ No request waits for the mail server. The API saves a job in the table `jobs` an
 | Password reset | `SendPasswordResetEmail` (encrypted). Queued for every address, also without an account, so nobody can find out who has one. Not sent after 60 minutes or when a newer request exists. |
 | Weekly summary | `WeeklySummary` (encrypted). |
 
-An email is tried three times: at once, after 15 seconds and after 60 more seconds. A wrong SMTP password or a refused address fails at once, because trying again cannot help. "Sent" means that the mail server took the email. It does not prove that it is in the inbox.
+Every email has one row in `email_deliveries` (no address, no text), so the same email is never sent twice. An email is tried three times: at once, after 15 seconds and after 60 more seconds. If the answer of the mail server is lost after the email was sent, it is not tried again; its result is "unknown" (`php artisan emails:resolve`). The times always follow this order: `MAIL_TIMEOUT` (15) < one job (60) < `QUEUE_RETRY_AFTER` (120). A wrong SMTP password or a refused address fails at once, because trying again cannot help. "Sent" means that the mail server took the email. It does not prove that it is in the inbox.
 
 ```bash
 docker compose up -d                                                      # start everything, also the worker
@@ -153,81 +155,40 @@ GitHub runs them on every push (`.github/workflows/tests.yml`). The browser test
 
 ## Deployment
 
-First installation:
-
-1. Set the environment values above. Create the key with `php artisan key:generate` and keep a copy: without it, encrypted values cannot be read.
-2. `composer install --no-dev --optimize-autoloader`
-3. `php artisan migrate --force`
-4. `php artisan sbs:create-owner` creates the business, its roles, the first branch and the owner. It asks for the password; there is no default.
-5. `php artisan storage:link`
-6. `php artisan config:cache && php artisan route:cache`
-7. Start the scheduler. Add this line to cron:
-
-   ```text
-   * * * * * cd /path/to/backend && php artisan schedule:run >> /dev/null 2>&1
-   ```
-
-   It removes old sign-in tokens (every day), queues the weekly summary (Monday, 08:00) and writes a warning to the log when emails wait too long.
-8. Start the queue worker with a program that starts it again when it ends, for example Supervisor:
-
-   ```ini
-   [program:sbs-queue]
-   command=php /path/to/backend/artisan queue:work database --queue=emails,default --sleep=1 --tries=3 --timeout=60 --max-time=3600
-   user=www-data
-   autostart=true
-   autorestart=true
-   stopsignal=TERM
-   stopwaitsecs=75
-   redirect_stderr=true
-   stdout_logfile=/var/log/sbs-queue.log
-   ```
-
-   Keep `--timeout` below `retry_after` (90 seconds) in `config/queue.php`, or an email can be sent twice. With Docker use the service `queue` of `compose.yaml` with `QUEUE_WATCH=0`.
-
-Every update:
-
-1. Make a [backup](#backup-and-rollback).
-2. `php artisan down`
-3. Install the new version, then `composer install --no-dev --optimize-autoloader`
-4. `php artisan migrate --force`
-5. `php artisan config:cache && php artisan route:cache`
-6. `php artisan queue:restart`, so the worker uses the new code. It finishes the current email first.
-7. `php artisan up`
-
-Update the backend and the frontend together.
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) installs everything on one Ubuntu server with `compose.production.yaml`: nginx with HTTPS, PHP-FPM, queue worker, scheduler, PostgreSQL and daily backups. Never use `compose.yaml` or `php artisan serve` on a server; they are for development.
 
 **Only for the update from the version before 2027-01-01:**
 
 - `php artisan data:reconcile` lists old records that need a person to look at them. It never changes anything. See [docs/DATA_RECONCILIATION.md](docs/DATA_RECONCILIATION.md).
 - `php artisan images:migrate --dry-run`, then `php artisan images:migrate`, moves images out of the database into `storage/app/public`.
-- Sign-in tokens made before the update have no end date. To sign everybody out once: `php artisan tinker --execute="DB::table('personal_access_tokens')->delete();"`
+- Sign-in tokens made before the update have no end date. To sign everybody out once: `php artisan auth:sign-out-everybody`. It asks before it does anything.
+- Staff now work in their own branch only, and managers and cashiers have a highest discount. Check the branch of every person on the **Users** page before you open the shop.
 
 ## Backup and rollback
 
-A backup has two parts: the database and the uploaded images.
-
-```bash
-docker compose exec -T postgres sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > sbs-$(date +%F-%H%M).dump
-tar czf sbs-files-$(date +%F-%H%M).tar.gz storage/app/public
-```
-
-Test the backup in a **new, empty** database:
-
-```bash
-docker compose exec postgres sh -c 'createdb -U "$POSTGRES_USER" sbs_restore_test'
-docker compose exec -T postgres sh -c 'pg_restore --no-owner -U "$POSTGRES_USER" -d sbs_restore_test' < sbs-2027-01-01-0800.dump
-```
-
-To go back after a failed update, install the old version and restore the backup. `php artisan migrate:rollback` works on an empty or test database, but on a real database it deletes what the newer tables contain (refunds, purchase payments, read marks). It also cannot bring back text that `images:migrate` replaced. So use the backup, not the rollback.
+See [docs/BACKUP.md](docs/BACKUP.md). To go back after a failed update, install the old version and restore the backup. `php artisan migrate:rollback` works on an empty or test database, but on a real database it deletes what the newer tables contain (refunds, cancellations, purchase payments, cost history). It also cannot bring back text that `images:migrate` replaced. So use the backup, not the rollback.
 
 ## Rules that the numbers follow
 
-- All amounts are stored in USD. Riel amounts are kept next to them with the rate of that day.
+- All amounts are stored in USD. Riel amounts are kept next to them with the rate of that day. Days and months are those of `BUSINESS_TIMEZONE`.
 - **Revenue** = subtotal − discount of paid, completed orders − refunds. Tax is shown separately and is not revenue.
+- **Day of the revenue** = the day the order is completely paid, not the day it was created. An order from 31 January that is paid on 2 February belongs to February. An unpaid or partly paid order is not revenue yet.
+- **Cancelling a paid order** is a refund of the whole amount on the day of the cancellation. The sale stays on its own day: a sale of $100 in January that is cancelled in February gives January +$100 and February −$100.
 - **Net profit** = revenue − cost of the sold goods − approved expenses. Pending and rejected expenses do not count.
-- A refund counts on the day of the refund. An unpaid order does not count.
+- **Cost** = weighted average of all received goods, one for all branches: 10 pieces at $2 and 10 at $4 cost $3 each. The cost is copied to the sale, so later purchases never change old profit. Returned goods come back with the cost of their sale. Every change is in `product_cost_changes`.
+- **Riel cash** can be rounded (Settings → Financial), for example to the nearest 100: 90,118 ៛ → 90,100 ៛. It is off until the owner switches it on. The exact total stays; the difference is saved and shown separately, and is not revenue.
 - Stock changes only through sales, refunds, received purchases, adjustments and transfers. Every change is in the stock history.
-- `cancelled` is final. An order with payments or history is never deleted.
+- Orders, purchases, payments, refunds and stock movements are never deleted. They can be archived and stay in every report. PostgreSQL refuses a DELETE on these tables.
+
+## Who may do what
+
+| Rule | Default | Where to change it |
+| --- | --- | --- |
+| Highest discount without approval | Cashier 10 %, manager 30 %, admin and owner 100 %, others 0 % | **Roles**, or `discount_limits` in `config/sbs.php` |
+| Discount above the limit, or wholesale prices without `sales.wholesale` | A manager signs in at the till. The approval works once, for 10 minutes. | |
+| Cancel a paid order | `orders.cancel` (manager, admin, owner). A cashier sends a request with a reason. | **Roles** |
+| Work in every branch | `branches.all` (owner, admin, accountant, auditor). Everybody else sees and changes only the own branch. Stock may be sent from the own branch to another one. | **Roles** |
+| See cost prices, profit and stock value | `products.cost` (owner, admin, manager, accountant, auditor, purchasing) | **Roles** |
 
 Ask your accountant to confirm the tax rule before you use the reports for a tax declaration.
 
@@ -240,4 +201,7 @@ Bakong KHQR was removed on 2027-01-01. Old payments keep the method `qr` and sta
 ## Known limits
 
 - **Card and bank transfer are recorded, not checked.** The cashier must see the money in the card terminal or the bank app before the sale is completed.
-- **Laravel 10 no longer gets security updates.** `composer audit` lists problems that are only fixed in Laravel 12. Plan this upgrade before a public launch.
+- **An email can not be sent exactly once.** When the mail server does not answer after it got the whole email, nobody knows if it was accepted. The system then does not send it again by itself, shows "unknown", and a person decides (`php artisan emails:resolve`, or **Retry email** for invitations).
+- **A refund of a card or bank transfer is made outside of this system.** It stays "not confirmed" until somebody confirms it with the reference of the bank.
+- **One server.** Two application servers would need a shared cache and shared storage for pictures.
+- Security updates: PHP 8.5 until 31 December 2029, Laravel 13 until 17 March 2028.
