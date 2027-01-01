@@ -46,6 +46,9 @@ return new class extends Migration
         // "The newest movement of a product in a branch" and the movement list of one branch
         DB::statement('CREATE INDEX IF NOT EXISTS inventory_movements_branch_product_newest ON inventory_movements (branch_id, product_id, id DESC)');
 
+        // The order list counts and sorts the orders that are not archived
+        DB::statement('CREATE INDEX IF NOT EXISTS sales_active_newest ON sales (business_id, created_at DESC, id DESC) WHERE archived_at IS NULL');
+
         // Old rows were never checked. Negative old stock stays as it is, and "php artisan data:reconcile" lists it.
         foreach (DB::select("SELECT c.conname AS name, t.relname AS table, pg_get_constraintdef(c.oid) AS rule FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid
             WHERE c.contype = 'c' AND NOT c.convalidated AND c.connamespace = current_schema()::regnamespace") as $check) {
@@ -59,6 +62,7 @@ return new class extends Migration
     public function down(): void
     {
         DB::statement('DROP INDEX IF EXISTS inventory_movements_branch_product_newest');
+        DB::statement('DROP INDEX IF EXISTS sales_active_newest');
         foreach (self::COLUMNS as $table => $columns) {
             foreach ($columns as $column) {
                 DB::statement("DROP INDEX IF EXISTS {$table}_{$column}_fk");

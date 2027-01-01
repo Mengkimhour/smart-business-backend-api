@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Http\Middleware\TrustProxies;
 use App\Logging\RedactSecrets;
 use App\Models\Sale;
+use App\Models\User;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Log\Logger;
 use Illuminate\Support\Facades\DB;
@@ -162,5 +163,14 @@ class ServerRulesTest extends TestCase
         Route::middleware('api')->get('api/test/overflow', fn () => DB::transaction(fn () => DB::select('SELECT 1e20::numeric(15,2)')));
         $this->getJson('/api/test/overflow')->assertStatus(422);
         $this->assertGreaterThan(0, Sale::count());
+    }
+
+    public function test_everybody_can_be_signed_out_without_tinker(): void
+    {
+        User::query()->firstOrFail()->createToken('till');
+        $this->artisan('auth:sign-out-everybody')->expectsConfirmation('End 1 sign-in(s)?', 'no')->assertSuccessful();
+        $this->assertDatabaseCount('personal_access_tokens', 1);
+        $this->artisan('auth:sign-out-everybody', ['--force' => true])->assertSuccessful();
+        $this->assertDatabaseCount('personal_access_tokens', 0);
     }
 }
