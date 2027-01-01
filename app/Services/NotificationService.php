@@ -33,14 +33,14 @@ class NotificationService
             $isOut
                 ? "Stock reached 0{$where}. Consider creating a purchase order."
                 : "Only {$left} units left{$where} (reorder at ".(float) $product->reorder_level.').',
-            '/inventory');
+            '/inventory', $branch?->id);
     }
 
     public function newOrder(Sale $sale): void
     {
         if ($this->enabled($sale->business_id, 'notify_orders', true)) {
             $this->create($sale->business_id, 'info', "New order {$sale->number}",
-                'Total '.number_format((float) $sale->total, 2)." USD, {$sale->payment_status}.", '/orders');
+                'Total '.number_format((float) $sale->total, 2)." USD, {$sale->payment_status}.", '/orders', $sale->branch_id);
         }
     }
 
@@ -51,10 +51,11 @@ class NotificationService
         return (bool) ($settings[$setting] ?? $default);
     }
 
-    public function create(int $businessId, string $type, string $title, string $message, string $link): void
+    public function create(int $businessId, string $type, string $title, string $message, string $link, ?int $branchId = null): void
     {
         Notification::create([
             'business_id' => $businessId, 'type' => $type, 'title' => $title, 'message' => $message, 'link' => $link,
+            'branch_id' => $branchId,
         ]);
     }
 }

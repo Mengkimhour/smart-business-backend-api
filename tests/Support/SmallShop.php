@@ -9,6 +9,7 @@ use App\Models\Inventory;
 use App\Models\Product;
 use App\Models\Sale;
 use App\Models\User;
+use App\Services\InventoryService;
 use App\Services\RoleSetupService;
 use Laravel\Sanctum\Sanctum;
 
@@ -102,13 +103,36 @@ trait SmallShop
     {
         $sale = $this->sell($items, $extra);
         $paid = $status === 'paid';
-        $sale->update($paid ? [] : ['status' => 'pending', 'payment_status' => 'unpaid']);
+        $sale->update($paid ? [] : ['status' => 'pending', 'payment_status' => 'unpaid', 'paid_at' => null, 'completed_at' => null, 'recognized_at' => null]);
         $code = 'OLD-QR-'.$sale->number;
         $sale->payments()->sole()->forceFill([
             'method' => 'qr', 'status' => $status, 'received' => null, 'change_given' => 0,
             'paid_at' => $paid ? now() : null, 'qr_data' => $code, 'qr_md5' => md5($code), 'qr_reference' => "REF-{$sale->number}",
             'transaction_hash' => $paid ? hash('sha256', $code) : null, 'expired_at' => now()->addMinutes(5),
         ])->save();
+
+        return $sale->fresh();
+    }
+
+    /** An order without a payment, as an older version could save it. The stock is already taken. */
+    protected function unpaidSale(array $items, string $status = 'pending'): Sale
+    {
+        $subtotal = collect($items)->map(fn ($qty, $sku) => $qty * (float) Product::where('sku', $sku)->value('selling_price'))->sum();
+        $tax = round($subtotal * (float) $this->shop->tax_rate / 100, 2);
+        $sale = Sale::create([
+            'business_id' => $this->shop->id, 'branch_id' => $this->branchA->id, 'user_id' => $this->staff['sales']->id,
+            'number' => 'OLD-'.(Sale::withoutGlobalScopes()->max('id') + 1), 'subtotal' => $subtotal, 'tax' => $tax, 'tax_rate' => $this->shop->tax_rate,
+            'total' => $subtotal + $tax, 'total_in_currency' => $subtotal + $tax, 'status' => $status, 'payment_status' => 'unpaid',
+        ]);
+
+        foreach ($items as $sku => $qty) {
+            $product = Product::where('sku', $sku)->firstOrFail();
+            $sale->items()->create([
+                'product_id' => $product->id, 'name' => $product->name, 'sku' => $sku, 'quantity' => $qty, 'unit_price' => $product->selling_price,
+                'unit_cost' => $product->cost_price, 'line_total' => $qty * (float) $product->selling_price,
+            ]);
+            app(InventoryService::class)->move($product, $this->branchA->id, "-{$qty}", 'out', 'Sale', $sale->number, null, $sale);
+        }
 
         return $sale->fresh();
     }

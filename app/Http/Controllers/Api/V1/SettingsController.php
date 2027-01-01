@@ -6,12 +6,14 @@ use App\Http\Controllers\Controller;
 use App\Models\Business;
 use App\Rules\ImageValue;
 use App\Services\ActivityLogger;
+use App\Services\CashRounding;
 use App\Services\CurrencyService;
 use App\Services\PreferenceService;
 use App\Support\ApiResponse;
 use App\Support\BusinessTime;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Validation\Rule;
 
 class SettingsController extends Controller
 {
@@ -65,6 +67,8 @@ class SettingsController extends Controller
             'tax_rate' => (float) $b->tax_rate,
             'low_stock_threshold' => $b->low_stock_threshold,
             'receipt_footer' => $b->receipt_footer,
+            'cash_rounding_increment' => (int) $b->cash_rounding_increment,
+            'cash_rounding_method' => $b->cash_rounding_method,
             'timezone' => BusinessTime::zone(),
         ]);
     }
@@ -102,6 +106,7 @@ class SettingsController extends Controller
             'business_email' => [
                 'nullable',
                 'email',
+                'max:255',
             ],
             'business_phone' => [
                 'nullable',
@@ -134,7 +139,10 @@ class SettingsController extends Controller
                 'sometimes',
                 'integer',
                 'min:0',
+                'max:1000000',
             ],
+            'cash_rounding_increment' => ['sometimes', 'integer', Rule::in(CashRounding::INCREMENTS)],
+            'cash_rounding_method' => ['sometimes', Rule::in(CashRounding::METHODS)],
             'receipt_footer' => [
                 'nullable',
                 'string',
@@ -163,15 +171,17 @@ class SettingsController extends Controller
             'currency' => $b->currency,
             'exchange_rate' => (float) $currency->currentRate($b),
             'tax_rate' => (float) $b->tax_rate,
+            'cash_rounding_increment' => (int) $b->cash_rounding_increment,
+            'cash_rounding_method' => (string) $b->cash_rounding_method,
         ];
         $financial = array_filter(
             array_intersect_key($data, $current),
-            fn ($value, $key) => $key === 'currency' ? $value !== $current[$key] : (float) $value !== $current[$key],
+            fn ($value, $key) => is_string($current[$key]) ? $value !== $current[$key] : (float) $value !== $current[$key],
             ARRAY_FILTER_USE_BOTH
         );
 
         if ($financial !== [] && ! $request->user()->hasPermission('settings.financial')) {
-            return ApiResponse::error('You do not have permission to change the currency, exchange rate or tax rate.', 403);
+            return ApiResponse::error('You do not have permission to change the currency, exchange rate, tax rate or cash rounding.', 403);
         }
 
         $map = [
@@ -194,6 +204,8 @@ class SettingsController extends Controller
                     'tax_rate',
                     'low_stock_threshold',
                     'receipt_footer',
+                    'cash_rounding_increment',
+                    'cash_rounding_method',
                 ], true)
             ) {
                 $attrs[$key] = $value;
@@ -294,6 +306,8 @@ class SettingsController extends Controller
             'tax_rate' => (float) $b->tax_rate,
             'low_stock_threshold' => $b->low_stock_threshold,
             'receipt_footer' => $b->receipt_footer,
+            'cash_rounding_increment' => (int) $b->cash_rounding_increment,
+            'cash_rounding_method' => $b->cash_rounding_method,
 
             'notify_low_stock' => $n['notify_low_stock'] ?? true,
             'notify_orders' => $n['notify_orders'] ?? true,

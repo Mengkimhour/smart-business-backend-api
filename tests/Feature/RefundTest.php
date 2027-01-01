@@ -136,7 +136,7 @@ class RefundTest extends TestCase
             'items' => [['sale_item_id' => $other->items()->value('id'), 'qty' => 1]], 'method' => 'cash', 'reason' => 'x',
         ])->assertStatus(422);
 
-        $this->patchJson("/api/v1/orders/{$sale->id}", ['status' => 'cancelled'])->assertOk();
+        $this->patchJson("/api/v1/orders/{$sale->id}", ['status' => 'cancelled', 'reason' => 'Wrong order'])->assertOk();
         $this->refund($sale, [0 => 1])->assertStatus(422);
 
         $this->actingAsRole('sokha@sbs.com'); // another business
@@ -147,7 +147,7 @@ class RefundTest extends TestCase
     {
         $sale = $this->sell(['APPLE' => 2]);
         $this->refund($sale, [0 => 1])->assertCreated();
-        $this->patchJson("/api/v1/orders/{$sale->id}", ['status' => 'cancelled'])->assertStatus(422);
+        $this->patchJson("/api/v1/orders/{$sale->id}", ['status' => 'cancelled', 'reason' => 'Wrong order'])->assertStatus(422);
         $this->assertSame(99.0, $this->stock($this->apple));
     }
 

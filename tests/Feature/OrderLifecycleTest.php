@@ -23,16 +23,13 @@ class OrderLifecycleTest extends TestCase
 
     private function setStatus(Sale $sale, string $status)
     {
-        return $this->patchJson("/api/v1/orders/{$sale->id}", ['status' => $status]);
+        return $this->patchJson("/api/v1/orders/{$sale->id}", ['status' => $status] + ($status === 'cancelled' ? ['reason' => 'Wrong order'] : []));
     }
 
     private function unpaidOrder(): Sale
     {
-        $sale = $this->sell(['APPLE' => 2]);
-        Payment::where('payable_id', $sale->id)->where('payable_type', Sale::class)->delete();
-        $sale->update(['status' => 'pending', 'payment_status' => 'unpaid']);
-
-        return $sale;
+        // Saved like an old version did it: payments cannot be deleted any more.
+        return $this->unpaidSale(['APPLE' => 2]);
     }
 
     public function test_a_cancelled_order_stays_cancelled_and_stock_comes_back_once(): void
@@ -101,7 +98,9 @@ class OrderLifecycleTest extends TestCase
         $next = $this->sell(['APPLE' => 1]);
         $this->assertNotSame($last->number, $next->number);
         $this->assertGreaterThan((int) substr($last->number, 4), (int) substr($next->number, 4));
-        $this->assertDatabaseMissing('payments', ['payable_id' => $last->id, 'payable_type' => Sale::class]);
+        // Archived, with its payment. Nothing is deleted.
+        $this->assertDatabaseHas('payments', ['payable_id' => $last->id, 'payable_type' => Sale::class]);
+        $this->assertNotNull($last->fresh()->archived_at);
     }
 
     public function test_bulk_delete_tells_which_orders_were_kept(): void

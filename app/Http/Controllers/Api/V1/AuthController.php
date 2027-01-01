@@ -99,6 +99,7 @@ class AuthController extends Controller
         ]);
 
         $access->assertCanAssignRole($user, (int) $data['role_id']);
+        $data['branch_id'] = $access->branchFor($user, (int) $data['role_id'], isset($data['branch_id']) ? (int) $data['branch_id'] : null);
 
         $result = $invitations->createInvitation(
             $user->business_id,
@@ -273,6 +274,9 @@ class AuthController extends Controller
             'business_id' => $user->business_id, 'branch_id' => $user->branch_id, 'branch_name' => $user->branch?->name,
             'role' => $user->role ? ['id' => $user->role->id, 'name' => $user->role->name, 'slug' => $user->role->slug] : null,
             'permissions' => $user->permissionNames(),
+            // null = every branch, otherwise the only branch where this user works.
+            'branch_limit' => $user->branchLimit(),
+            'max_discount_percent' => (float) $user->maxDiscount(),
             'google_connected' => $user->google_id !== null,
         ];
     }

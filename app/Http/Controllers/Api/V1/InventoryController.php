@@ -11,6 +11,8 @@ use App\Services\InventoryService;
 use App\Services\StockService;
 use App\Support\ApiResponse;
 use App\Support\BusinessTime;
+use App\Support\CostVisibility;
+use App\Support\Limits;
 use App\Support\Search;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -33,7 +35,11 @@ class InventoryController extends Controller
     {
         $user = $request->user();
 
-        $branchId ??= $user->branch_id;
+        $branchId ??= $user->branch_id ?? $user->branchLimit();
+
+        if ($branchId !== null) {
+            $user->assertBranch($branchId);
+        }
 
         $query = Branch::where('business_id', $user->business_id)
             ->where('status', 'active');
@@ -70,6 +76,14 @@ class InventoryController extends Controller
      */
     public function movements(Request $request)
     {
+        $filters = $request->validate([
+            'type' => ['nullable', 'in:all,in,out,adjustment'],
+            'product_id' => Limits::ID_FILTER,
+            'branch_id' => Limits::ID_FILTER,
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d'],
+        ]);
+
         $q = InventoryMovement::with([
             'product:id,name,sku,image',
             'user:id,name',
@@ -85,20 +99,13 @@ class InventoryController extends Controller
             });
         }
 
-        if (($type = $request->query('type')) && $type !== 'all') {
-            $q->where('type', $type);
+        foreach (['type', 'product_id', 'branch_id'] as $filter) {
+            if (($value = $filters[$filter] ?? null) !== null && $value !== 'all') {
+                $q->where($filter, $value);
+            }
         }
 
-        if ($productId = $request->query('product_id')) {
-            $q->where('product_id', $productId);
-        }
-
-        if ($branchId = $request->query('branch_id')) {
-            $q->where('branch_id', $branchId);
-        }
-
-        $dates = $request->validate(['from' => ['nullable', 'date_format:Y-m-d'], 'to' => ['nullable', 'date_format:Y-m-d']]);
-        BusinessTime::whereDays($q, 'created_at', $dates['from'] ?? null, $dates['to'] ?? null);
+        BusinessTime::whereDays($q, 'created_at', $filters['from'] ?? null, $filters['to'] ?? null);
 
         $sortBy = in_array(
             $request->query('sort_by'),
@@ -119,6 +126,8 @@ class InventoryController extends Controller
             max(1, (int) $request->query('per_page', 10))
         );
 
+        $showCost = CostVisibility::allowed($request->user());
+
         $page = $q->paginate($perPage)->through(
             fn ($m) => [
                 'id' => $m->id,
@@ -130,12 +139,14 @@ class InventoryController extends Controller
                 'branch_name' => $m->branch?->name,
                 'type' => $m->type,
                 'qty' => (float) $m->quantity,
+                'quantity_before' => $m->quantity_after === null
+                    ? null : (float) bcsub((string) $m->quantity_after, (string) $m->quantity, 3),
                 'quantity_after' => (float) $m->quantity_after,
                 'reason' => $m->reason,
                 'reference' => $m->reference,
                 'user_name' => $m->user?->name,
                 'created_at' => $m->created_at,
-            ]
+            ] + ($showCost ? ['unit_cost' => $m->unit_cost === null ? null : (float) $m->unit_cost] : [])
         );
 
         return ApiResponse::paginated($page);
@@ -149,8 +160,9 @@ class InventoryController extends Controller
         $data = $request->validate([
             'product_id' => ['required', 'integer', 'min:1'],
             'type' => ['required', 'in:in,out'],
-            'qty' => ['required', 'numeric', 'gt:0', 'regex:/^\d{1,9}(\.\d{1,3})?$/'],
-            'reason' => ['nullable', 'string', 'max:255'],
+            'qty' => ['required', 'numeric', 'gt:0', 'max:'.Limits::QUANTITY, 'regex:/^\d{1,9}(\.\d{1,3})?$/'],
+            // A change of the stock without a reason cannot be checked later.
+            'reason' => ['required', 'string', 'min:3', 'max:255'],
             'branch_id' => ['nullable', 'integer', 'min:1'],
         ]);
 
@@ -188,7 +200,7 @@ class InventoryController extends Controller
                 $branch->id,
                 $delta,
                 'adjustment',
-                ($data['reason'] ?? null) ?: 'Manual adjustment',
+                $data['reason'],
                 'ADJ-'.now()->format('ymdHis'),
                 $request->user()->id
             );
@@ -209,13 +221,23 @@ class InventoryController extends Controller
     public function lowStock(Request $request)
     {
         return ApiResponse::success(ApiResource::collection(
-            $this->stock->low($request->user()->business_id)->get()
+            $this->stock->low($request->user()->business_id, $this->branch($request))->get()
         ));
     }
 
     /** Totals for the cards at the top of the inventory page. */
     public function summary(Request $request)
     {
-        return ApiResponse::success($this->stock->summary($request->user()->business_id));
+        return ApiResponse::success(CostVisibility::inventory(
+            $this->stock->summary($request->user()->business_id, $this->branch($request)),
+            $request->user()
+        ));
+    }
+
+    private function branch(Request $request): ?int
+    {
+        $branch = $request->validate(['branch_id' => ['nullable', 'integer']])['branch_id'] ?? null;
+
+        return $request->user()->branchFilter($branch === null ? null : (int) $branch);
     }
 }

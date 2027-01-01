@@ -18,7 +18,10 @@ use App\Support\ApiResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
-Route::prefix('v1')->group(function () {
+// 18 digits always fit into a PostgreSQL bigint. A longer ID is a page that does not exist (404).
+$id = '[0-9]{1,18}';
+
+Route::prefix('v1')->group(function () use ($id) {
 
     // Password reset landing route.
     Route::get(
@@ -85,13 +88,13 @@ Route::prefix('v1')->group(function () {
         'auth:sanctum',
         'active',
         'load.perms',
-        'throttle:'.config('sbs.requests_per_minute').',1',
+        'throttle:api',
         'writes:90',
         'fresh.reports',
-    ])->group(function () {
+    ])->group(function () use ($id) {
 
         // User authentication and profile.
-        Route::prefix('auth')->group(function () {
+        Route::prefix('auth')->group(function () use ($id) {
             Route::get('me', [AuthController::class, 'me']);
             Route::post('logout', [AuthController::class, 'logout']);
             Route::put('profile', [AuthController::class, 'updateProfile']);
@@ -127,12 +130,12 @@ Route::prefix('v1')->group(function () {
             Route::post(
                 'invitations/{id}/resend',
                 [AuthController::class, 'resendInvitation']
-            )->whereNumber('id');
+            )->where('id', $id);
 
             Route::delete(
                 'invitations/{id}',
                 [AuthController::class, 'revokeInvitation']
-            )->whereNumber('id');
+            )->where('id', $id);
         });
 
         // Dashboard.
@@ -195,7 +198,7 @@ Route::prefix('v1')->group(function () {
             )
                 ->middleware("permission:$resource.view")
                 ->defaults('resource', $resource)
-                ->whereNumber('id');
+                ->where('id', $id);
 
             Route::post(
                 $resource,
@@ -210,7 +213,7 @@ Route::prefix('v1')->group(function () {
             )
                 ->middleware("permission:$resource.update")
                 ->defaults('resource', $resource)
-                ->whereNumber('id');
+                ->where('id', $id);
 
             Route::delete(
                 "$resource/{id}",
@@ -218,7 +221,7 @@ Route::prefix('v1')->group(function () {
             )
                 ->middleware("permission:$resource.delete")
                 ->defaults('resource', $resource)
-                ->whereNumber('id');
+                ->where('id', $id);
 
             Route::post(
                 "$resource/bulk-delete",
@@ -247,6 +250,20 @@ Route::prefix('v1')->group(function () {
             [PosController::class, 'checkout']
         )->middleware('permission:sales.create');
 
+        // A manager allows one sale above the limits of the cashier. Few tries, because it checks a password.
+        Route::post('pos/approvals', [PosController::class, 'approve'])
+            ->middleware(['permission:sales.create', 'throttle:10,1,approval']);
+
+        // Cancellations. Who may cancel a paid order is checked in OrderCancellationService.
+        Route::post('orders/{id}/cancel', [PosController::class, 'cancel'])
+            ->middleware('permission:orders.update,orders.cancel')->where('id', $id);
+        Route::post('orders/{id}/cancellation-requests', [PosController::class, 'requestCancellation'])
+            ->middleware('permission:orders.update,sales.create')->where('id', $id);
+        Route::get('cancellation-requests', [PosController::class, 'cancellationRequests'])
+            ->middleware('permission:orders.view');
+        Route::post('cancellation-requests/{id}/{decision}', [PosController::class, 'decideCancellation'])
+            ->middleware('permission:orders.cancel')->where('id', $id)->whereIn('decision', ['approve', 'reject']);
+
         // Orders.
         Route::get(
             'orders',
@@ -258,28 +275,28 @@ Route::prefix('v1')->group(function () {
             [PosController::class, 'show']
         )
             ->middleware('permission:orders.view,sales.view')
-            ->whereNumber('id');
+            ->where('id', $id);
 
         Route::patch(
             'orders/{id}',
             [PosController::class, 'update']
         )
             ->middleware('permission:orders.update')
-            ->whereNumber('id');
+            ->where('id', $id);
 
         Route::delete(
             'orders/{id}',
             [PosController::class, 'destroy']
         )
             ->middleware('permission:orders.delete')
-            ->whereNumber('id');
+            ->where('id', $id);
 
         Route::post(
             'orders/{id}/mark-paid',
             [PosController::class, 'markPaid']
         )
             ->middleware('permission:orders.approve')
-            ->whereNumber('id');
+            ->where('id', $id);
 
         // Refunds.
         Route::get(
@@ -287,14 +304,14 @@ Route::prefix('v1')->group(function () {
             [RefundController::class, 'options']
         )
             ->middleware('permission:refunds.create')
-            ->whereNumber('id');
+            ->where('id', $id);
 
         Route::post(
             'orders/{id}/refunds',
             [RefundController::class, 'store']
         )
             ->middleware('permission:refunds.create')
-            ->whereNumber('id');
+            ->where('id', $id);
 
         Route::get(
             'refunds',
@@ -306,14 +323,14 @@ Route::prefix('v1')->group(function () {
             [RefundController::class, 'show']
         )
             ->middleware('permission:refunds.view')
-            ->whereNumber('id');
+            ->where('id', $id);
 
         Route::post(
             'refunds/{id}/confirm',
             [RefundController::class, 'confirm']
         )
             ->middleware('permission:refunds.approve')
-            ->whereNumber('id');
+            ->where('id', $id);
 
         Route::post(
             'orders/bulk-delete',
@@ -331,7 +348,7 @@ Route::prefix('v1')->group(function () {
             [PurchaseController::class, 'show']
         )
             ->middleware('permission:purchases.view')
-            ->whereNumber('id');
+            ->where('id', $id);
 
         Route::post(
             'purchases',
@@ -343,21 +360,21 @@ Route::prefix('v1')->group(function () {
             [PurchaseController::class, 'update']
         )
             ->middleware('permission:purchases.update')
-            ->whereNumber('id');
+            ->where('id', $id);
 
         Route::post(
             'purchases/{id}/cancel',
             [PurchaseController::class, 'cancel']
         )
             ->middleware('permission:purchases.update')
-            ->whereNumber('id');
+            ->where('id', $id);
 
         Route::post(
             'purchases/{id}/payments',
             [PurchaseController::class, 'pay']
         )
             ->middleware('permission:purchases.approve,payments.approve')
-            ->whereNumber('id');
+            ->where('id', $id);
 
         Route::post(
             'purchases/bulk-delete',
@@ -369,14 +386,14 @@ Route::prefix('v1')->group(function () {
             [PurchaseController::class, 'receive']
         )
             ->middleware('permission:purchases.update')
-            ->whereNumber('id');
+            ->where('id', $id);
 
         Route::delete(
             'purchases/{id}',
             [PurchaseController::class, 'destroy']
         )
             ->middleware('permission:purchases.delete')
-            ->whereNumber('id');
+            ->where('id', $id);
 
         // Inventory.
         Route::get(
@@ -405,7 +422,7 @@ Route::prefix('v1')->group(function () {
             [InventoryTransferController::class, 'show']
         )
             ->middleware('permission:inventory.view')
-            ->whereNumber('id');
+            ->where('id', $id);
 
         Route::post(
             'inventory/transfers',
@@ -429,7 +446,7 @@ Route::prefix('v1')->group(function () {
             [PaymentController::class, 'show']
         )
             ->middleware('permission:payments.view')
-            ->whereNumber('id');
+            ->where('id', $id);
 
         // Manual decision about an old QR payment without a final result.
         Route::post(
@@ -437,7 +454,7 @@ Route::prefix('v1')->group(function () {
             [PaymentController::class, 'review']
         )
             ->middleware('permission:payments.approve,payments.reject')
-            ->whereNumber('id');
+            ->where('id', $id);
 
         // Settings.
         Route::get(

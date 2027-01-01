@@ -19,7 +19,8 @@ class RefundService
     public function __construct(
         private CurrencyService $currency,
         private InventoryService $inventory,
-        private DocumentNumberService $numbers
+        private DocumentNumberService $numbers,
+        private CashRounding $rounding
     ) {}
 
     /** @param array{items: array, method: string, reason: string, external_reference?: ?string, idempotency_key?: ?string} $data */
@@ -42,65 +43,114 @@ class RefundService
             $requested = $this->validateItems($data['items'], $items, $refunded);
             $amounts = $this->amounts($sale, $items, $refunded, $requested);
 
-            $payment = $sale->payments()->where('status', 'paid')->orderBy('id')->first();
-            $isCash = $data['method'] === 'cash';
+            return $this->save($sale, $user, $data, $items, $requested, $amounts);
+        });
+    }
 
-            $refund = Refund::create([
-                'business_id' => $sale->business_id,
-                'branch_id' => $sale->branch_id,
-                'sale_id' => $sale->id,
-                'payment_id' => $payment?->id,
-                'user_id' => $user->id,
-                'number' => $this->numbers->next($sale->business_id, 'refund'),
-                'method' => $data['method'],
-                // Cash is handed over now. For other methods somebody must confirm the bank transfer.
-                'status' => $isCash ? 'confirmed' : 'recorded',
-                'net' => $amounts['net'],
-                'tax' => $amounts['tax'],
-                'total' => $amounts['total'],
-                'currency' => $sale->currency,
-                'exchange_rate' => $sale->exchange_rate,
-                'total_in_currency' => $amounts['total_in_currency'],
-                'reason' => $data['reason'],
-                'external_reference' => $data['external_reference'] ?? null,
-                'confirmed_at' => $isCash ? now() : null,
-                'confirmed_by' => $isCash ? $user->id : null,
-                'idempotency_key' => $data['idempotency_key'] ?? null,
-            ]);
+    /**
+     * Returns everything of a paid order that is cancelled. The sale keeps its own day in the
+     * reports, and this record is subtracted today. The caller has locked the sale.
+     *
+     * @param  array{method: string, reason: string, external_reference?: ?string}  $data
+     */
+    public function reverse(Sale $sale, User $user, array $data): Refund
+    {
+        $items = $sale->items()->with('product')->orderBy('id')->get();
+        $requested = $items->mapWithKeys(fn ($item) => [$item->id => ['qty' => (string) $item->quantity, 'restock' => true]])->all();
+        $amounts = $this->amounts($sale, $items, collect(), $requested);
 
-            foreach ($items as $item) {
-                if (! isset($requested[$item->id])) {
-                    continue;
-                }
+        if ($sale->payment_status === 'partial') {
+            $amounts = $this->onlyPaidPart($sale, $amounts);
+        }
 
-                ['qty' => $qty, 'restock' => $restock] = $requested[$item->id];
-                $restock = $restock && $item->product !== null;
+        return $this->save($sale, $user, $data + ['kind' => 'cancellation'], $items, $requested, $amounts);
+    }
 
-                RefundItem::create([
-                    'refund_id' => $refund->id,
-                    'sale_item_id' => $item->id,
-                    'product_id' => $item->product_id,
-                    'quantity' => $qty,
-                    'net' => $amounts['lines'][$item->id],
-                    'unit_cost' => $item->unit_cost,
-                    'restocked' => $restock,
-                ]);
+    private function save(Sale $sale, User $user, array $data, Collection $items, array $requested, array $amounts): Refund
+    {
+        $payment = $sale->payments()->where('status', 'paid')->orderBy('id')->first();
+        $isCash = $data['method'] === 'cash';
+        $reference = $data['external_reference'] ?? null;
+        // Notes of 50 riel do not exist: a cash refund follows the rounding rule of the sale.
+        $rounding = $isCash ? $this->rounding->adjustment(
+            $amounts['total_in_currency'], (string) $sale->currency, (int) $sale->rounding_increment, $sale->rounding_method
+        ) : '0.00';
 
-                if ($restock) {
-                    $this->inventory->move(
-                        $item->product, $sale->branch_id, $qty, 'in', 'Customer return', $refund->number, $user->id, $refund
-                    );
-                }
+        $refund = Refund::create([
+            'business_id' => $sale->business_id,
+            'branch_id' => $sale->branch_id,
+            'sale_id' => $sale->id,
+            'payment_id' => $payment?->id,
+            'user_id' => $user->id,
+            'number' => $this->numbers->next($sale->business_id, 'refund'),
+            'kind' => $data['kind'] ?? 'refund',
+            'method' => $data['method'],
+            // Cash is handed over now. For other methods somebody must confirm the bank transfer.
+            'status' => $isCash ? 'confirmed' : 'recorded',
+            'net' => $amounts['net'],
+            'tax' => $amounts['tax'],
+            'total' => $amounts['total'],
+            'currency' => $sale->currency,
+            'exchange_rate' => $sale->exchange_rate,
+            'total_in_currency' => $amounts['total_in_currency'],
+            'cash_rounding' => $rounding,
+            'reason' => $data['reason'],
+            'external_reference' => $reference,
+            'confirmed_at' => $isCash ? now() : null,
+            'confirmed_by' => $isCash ? $user->id : null,
+            'idempotency_key' => $data['idempotency_key'] ?? null,
+        ]);
+
+        // Sorted by product, like every other change of the stock.
+        foreach ($items->sortBy('product_id') as $item) {
+            if (! isset($requested[$item->id])) {
+                continue;
             }
 
-            $sale->update(['payment_status' => $amounts['is_full'] ? 'refunded' : 'partially_refunded']);
+            ['qty' => $qty, 'restock' => $restock] = $requested[$item->id];
+            $restock = $restock && $item->product !== null;
 
-            ActivityLogger::record('refund.created', $refund, [
-                'order' => $sale->number, 'total' => $refund->total, 'method' => $refund->method, 'reason' => $refund->reason,
+            RefundItem::create([
+                'refund_id' => $refund->id,
+                'sale_item_id' => $item->id,
+                'product_id' => $item->product_id,
+                'quantity' => $qty,
+                'net' => $amounts['lines'][$item->id],
+                'unit_cost' => $item->unit_cost,
+                'restocked' => $restock,
             ]);
 
-            return $refund->load('items.saleItem', 'user', 'sale');
-        });
+            if ($restock) {
+                $cancelled = $refund->kind === 'cancellation';
+                // The goods come back with the cost that they had when they were sold.
+                $this->inventory->move(
+                    $item->product, $sale->branch_id, $qty, 'in', $cancelled ? 'Order cancelled' : 'Customer return',
+                    $cancelled ? $sale->number : $refund->number, $user->id, $cancelled ? $sale : $refund, (string) $item->unit_cost
+                );
+            }
+        }
+
+        $sale->update(['payment_status' => $amounts['is_full'] ? 'refunded' : 'partially_refunded']);
+
+        ActivityLogger::record('refund.created', $refund, [
+            'order' => $sale->number, 'total' => $refund->total, 'method' => $refund->method, 'reason' => $refund->reason, 'kind' => $refund->kind,
+        ]);
+
+        return $refund->load('items.saleItem', 'user', 'sale');
+    }
+
+    /** An old order that was paid only in part: no more goes back than the customer paid. */
+    private function onlyPaidPart(Sale $sale, array $amounts): array
+    {
+        $paid = (string) $sale->payments()->where('status', 'paid')->sum('amount');
+        $share = bccomp((string) $sale->total, '0', 2) > 0 ? bcdiv($paid, (string) $sale->total, 10) : '0';
+        $net = $this->currency->round(bcmul($amounts['net'], $share, 12), 2);
+
+        return [
+            'net' => $net, 'tax' => bcsub($this->currency->round($paid, 2), $net, 2), 'total' => $this->currency->round($paid, 2),
+            'total_in_currency' => $this->currency->fromBase($paid, (string) $sale->currency, (string) $sale->exchange_rate),
+            'lines' => $this->split($net, array_map(fn ($line) => (string) $line, $amounts['lines'])),
+        ] + $amounts;
     }
 
     /** Record that the card, bank or QR refund really arrived. The bank reference is the proof. */
@@ -117,6 +167,12 @@ class RefundService
                 'status' => 'confirmed', 'external_reference' => $reference,
                 'confirmed_at' => now(), 'confirmed_by' => $user->id,
             ]);
+
+            // Only now the payment of a cancelled order really went back.
+            if ($refund->kind === 'cancellation') {
+                $refund->sale()->firstOrFail()->payments()->where('status', 'paid')->update(['status' => 'refunded', 'updated_at' => now()]);
+            }
+
             ActivityLogger::record('refund.confirmed', $refund, ['reference' => $reference]);
 
             return $refund->load('items.saleItem', 'user', 'sale');

@@ -39,6 +39,70 @@ class User extends Authenticatable
         return $this->hasMany(UserPreference::class);
     }
 
+    private int|false|null $branchLimit = false;
+
+    /**
+     * The only branch where this user may work. null = every branch (permission "branches.all"),
+     * 0 = no branch. When the business has one branch, nobody has to be assigned to it.
+     */
+    public function branchLimit(): ?int
+    {
+        if ($this->branchLimit === false) {
+            $this->branchLimit = match (true) {
+                $this->hasPermission('branches.all') => null,
+                $this->branch_id !== null => (int) $this->branch_id,
+                default => $this->onlyBranch(),
+            };
+        }
+
+        return $this->branchLimit;
+    }
+
+    private function onlyBranch(): int
+    {
+        $ids = Branch::withoutGlobalScopes()->where('business_id', $this->business_id)->where('status', 'active')->limit(2)->pluck('id');
+
+        return $ids->count() === 1 ? (int) $ids->first() : 0;
+    }
+
+    /** Stops work in a branch that the user may not use. */
+    public function assertBranch(int $branchId): void
+    {
+        $limit = $this->branchLimit();
+
+        abort_if($limit === 0, 403, 'Your account has no branch. Ask an administrator to choose your branch.');
+        abort_if($limit !== null && $limit !== $branchId, 403, 'You do not have access to this branch.');
+    }
+
+    /** The branch for a list or report: the requested one, or the only branch of this user. null = all. */
+    public function branchFilter(?int $requested): ?int
+    {
+        $limit = $this->branchLimit();
+
+        if ($limit === null) {
+            return $requested;
+        }
+
+        $this->assertBranch($requested ?? $limit);
+
+        return $limit;
+    }
+
+    /** The highest discount (percent) that this user may give without an approval. */
+    public function maxDiscount(): string
+    {
+        $permissions = $this->permissionNames();
+
+        if (in_array('*', $permissions, true)) {
+            return '100.00';
+        }
+
+        $slug = str_replace('-', '_', (string) $this->role?->slug);
+
+        return number_format((float) ($this->role?->max_discount_percent
+            ?? config("sbs.discount_limits.$slug") ?? config('sbs.discount_limits.default')), 2, '.', '');
+    }
+
     /** Flat permission list; '*' for super admin. Backend is the source of truth. */
     public function permissionNames(): array
     {

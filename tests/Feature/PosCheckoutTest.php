@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Product;
+use App\Models\Refund;
 use App\Models\Sale;
 use Tests\TestCase;
 
@@ -179,18 +180,20 @@ class PosCheckoutTest extends TestCase
             (float) Product::find($product->id)->stock
         );
 
-        // First cancellation restores stock and refunds payment.
+        // First cancellation restores stock and records the refund. A card refund needs a
+        // confirmation with the bank reference before the payment counts as returned.
         $this->patchJson("/api/v1/orders/{$id}", [
             'status' => 'cancelled',
+            'reason' => 'Wrong order',
         ])
             ->assertOk()
             ->assertJsonPath('data.status', 'cancelled')
             ->assertJsonPath('data.payment_status', 'refunded');
 
-        $this->assertSame(
-            'refunded',
-            $payment->fresh()->status
-        );
+        $refund = Refund::where('sale_id', $id)->sole();
+        $this->assertSame(['recorded', 'paid'], [$refund->status, $payment->fresh()->status]);
+        $this->postJson("/api/v1/refunds/{$refund->id}/confirm", ['external_reference' => 'BANK-1'])->assertOk();
+        $this->assertSame('refunded', $payment->fresh()->status);
 
         $this->assertSame(
             $before,
@@ -200,6 +203,7 @@ class PosCheckoutTest extends TestCase
         // Second cancellation must not restore stock or alter refund.
         $this->patchJson("/api/v1/orders/{$id}", [
             'status' => 'cancelled',
+            'reason' => 'Wrong order',
         ])
             ->assertOk()
             ->assertJsonPath('data.status', 'cancelled')

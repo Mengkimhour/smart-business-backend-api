@@ -17,7 +17,7 @@ class ReportService
 
     public function overview(int $businessId, string $range, ?string $from, ?string $to, ?int $branchId = null, bool $allExpenses = false): array
     {
-        $cacheKey = "reports:overview:{$businessId}:{$range}:{$from}:{$to}".($branchId ? ":{$branchId}" : '').($allExpenses ? ':all' : '');
+        $cacheKey = "reports:overview:{$businessId}:{$range}:{$from}:{$to}".($branchId !== null ? ":{$branchId}" : '').($allExpenses ? ':all' : '');
 
         return ReportCache::remember(
             $businessId,
@@ -45,6 +45,7 @@ class ReportService
                 'refundCount' => $totals['refundCount'],
                 'tax' => $totals['tax'],
                 'collected' => $totals['collected'],
+                'cashRounding' => $this->finance->cashRounding($businessId, $period, $branchId),
                 'orders' => $totals['orders'],
                 'unitsSold' => $totals['units'],
                 'avgOrder' => $totals['avgOrder'],
@@ -115,7 +116,7 @@ class ReportService
             ->where('business_id', $businessId)
             ->where('status', '!=', 'cancelled')
             ->whereBetween('created_at', [$period['start'], $period['end']])
-            ->when($branchId, fn ($q) => $q->where('branch_id', $branchId));
+            ->when($branchId !== null, fn ($q) => $q->where('branch_id', $branchId));
 
         return [
             'total' => round((float) (clone $purchases)->sum('total'), 2),

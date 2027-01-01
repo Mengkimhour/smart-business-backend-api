@@ -69,9 +69,13 @@ class MiscController extends Controller
     /** Notifications for everyone in the business, and the personal ones of this user. */
     private function visible(int $userId)
     {
+        $branch = request()->user()->branchLimit();
+
         return Notification::query()->where(
             fn ($q) => $q->whereNull('notifications.user_id')->orWhere('notifications.user_id', $userId)
-        );
+        )->when($branch !== null, fn ($q) => $q->where(
+            fn ($w) => $w->whereNull('notifications.branch_id')->orWhere('notifications.branch_id', $branch)
+        ));
     }
 
     /** Global search across products, customers, and orders. Capital letters do not matter. */
@@ -97,11 +101,19 @@ class MiscController extends Controller
         ]);
     }
 
-    /** Active branches for the branch menu of the POS and other forms. Names only. */
-    public function branches()
+    /**
+     * Active branches for the branch menus. Names only. Staff of one branch get only that branch.
+     * With ?all=1, users who may move stock get every branch, because they can send stock to all of them.
+     */
+    public function branches(Request $request)
     {
+        $user = $request->user();
+        $limit = $request->boolean('all') && $user->hasPermission('inventory.transfer') ? null : $user->branchLimit();
+
         return ApiResponse::success(
-            Branch::query()->where('status', 'active')->orderBy('name')->get(['id', 'name', 'code'])
+            Branch::query()->where('status', 'active')
+                ->when($limit !== null, fn ($q) => $q->whereKey($limit))
+                ->orderBy('name')->get(['id', 'name', 'code'])
         );
     }
 }

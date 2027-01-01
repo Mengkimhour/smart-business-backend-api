@@ -11,13 +11,13 @@ use App\Models\Category;
 use App\Models\Customer;
 use App\Models\Expense;
 use App\Models\Inventory;
-use App\Models\InventoryMovement;
 use App\Models\Product;
 use App\Models\Role;
 use App\Models\Supplier;
 use App\Models\User;
 use App\Services\AccessControlService;
 use App\Services\ActivityLogger;
+use App\Services\CostService;
 use App\Services\DeletionGuard;
 use App\Services\ExpenseService;
 use App\Services\FinancialService;
@@ -25,8 +25,11 @@ use App\Services\InventoryService;
 use App\Services\StockService;
 use App\Support\ApiResponse;
 use App\Support\BusinessTime;
+use App\Support\CostVisibility;
+use App\Support\Limits;
 use App\Support\Search;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -149,7 +152,8 @@ class ResourceController extends Controller
         private FinancialService $finance,
         private ExpenseService $expenses,
         private AccessControlService $access,
-        private DeletionGuard $deletion
+        private DeletionGuard $deletion,
+        private CostService $costs
     ) {}
 
     /**
@@ -176,13 +180,14 @@ class ResourceController extends Controller
     {
         $user = $request->user();
 
-        if ($user->branch_id) {
+        // With one branch nobody has to be assigned to it. With more, staff need their own branch.
+        if ($user->branch_id || $user->branchLimit() !== null) {
             $branch = Branch::where(
                 'business_id',
                 $user->business_id
             )
                 ->where('status', 'active')
-                ->find($user->branch_id);
+                ->find($user->branch_id ?? $user->branchLimit());
 
             if (! $branch) {
                 throw ValidationException::withMessages([
@@ -240,11 +245,8 @@ class ResourceController extends Controller
         }
 
         if ($resource === 'products') {
-            // Total stock, or the stock of one branch when branch_id is given.
-            $sub = $this->stock->perProduct(
-                $request->user()->business_id,
-                $request->isMethod('get') ? ((int) $request->query('branch_id') ?: null) : null
-            );
+            // Total stock, or the stock of one branch. Staff of one branch only see the stock of that branch.
+            $sub = $this->stock->perProduct($request->user()->business_id, $this->stockBranch($request));
 
             $q->select('products.*')
                 ->leftJoinSub(
@@ -280,7 +282,7 @@ class ResourceController extends Controller
 
         if ($resource === 'customers') {
             // Same rules as the reports: paid orders, minus refunds.
-            $sub = $this->finance->customerTotals($request->user()->business_id);
+            $sub = $this->finance->customerTotals($request->user()->business_id, $request->user()->branchLimit());
 
             $q->select('customers.*')
                 ->leftJoinSub(
@@ -372,8 +374,13 @@ class ResourceController extends Controller
             Search::apply($q, array_map(fn ($column) => "$table.$column", $cfg['search']), $search);
         }
 
+        $request->validate(array_fill_keys(
+            array_filter($cfg['filters'] ?? [], fn ($f) => str_ends_with($f, '_id')), Limits::ID_FILTER
+        ));
+
         foreach ($cfg['filters'] ?? [] as $f) {
             $v = $request->query($f);
+            abort_if(is_array($v), 422, "The filter $f is not valid.");
 
             if ($v !== null && $v !== '' && $v !== 'all') {
                 $q->where("$table.$f", $v);
@@ -407,10 +414,27 @@ class ResourceController extends Controller
         return $q;
     }
 
+    private function stockBranch(Request $request): ?int
+    {
+        $requested = $request->isMethod('get')
+            ? $request->validate(['branch_id' => Limits::ID_FILTER])['branch_id'] ?? null : null;
+        $requested = $requested === null || $requested === 'all' ? null : (int) $requested;
+        $user = $request->user();
+
+        // Somebody without a branch may still look at the products, but sees no stock.
+        return $requested === null ? $user->branchLimit() : $user->branchFilter($requested);
+    }
+
     private function sort($q, array $cfg, string $table, Request $request): void
     {
-        $sortBy = (string) $request->query('sort_by');
-        $direction = strtolower((string) $request->query('sort_dir', 'asc')) === 'desc' ? 'desc' : 'asc';
+        $sortBy = is_string($request->query('sort_by')) ? $request->query('sort_by') : '';
+
+        // The order of the rows would show who is cheap and who is expensive.
+        if ($sortBy === 'cost_price' && ! CostVisibility::allowed($request->user())) {
+            $sortBy = '';
+        }
+
+        $direction = $request->query('sort_dir') === 'desc' ? 'desc' : 'asc';
 
         if (isset($cfg['sortMap'][$sortBy])) {
             // Only fixed SQL from the list above is used here, never text from the request.
@@ -491,12 +515,17 @@ class ResourceController extends Controller
             $this->access->assertCanAssignRole($request->user(), (int) $data['role_id']);
         }
 
+        if ($resource === 'users') {
+            $data['branch_id'] = $this->access->branchFor($request->user(), (int) $data['role_id'], isset($data['branch_id']) ? (int) $data['branch_id'] : null);
+        }
+
         if ($resource === 'roles') {
+            $this->access->assertCanSetDiscount($request->user(), $data['max_discount_percent'] ?? null);
             $this->access->assertCanSetPermissions($request->user(), null, $data['permission_ids'] ?? []);
             $this->assertRoleNameIsFree($request->user()->business_id, $data['name']);
         }
 
-        $model = DB::transaction(function () use (
+        $model = $this->saveUnique(fn () => DB::transaction(function () use (
             $cfg,
             $resource,
             $data,
@@ -561,7 +590,7 @@ class ResourceController extends Controller
             }
 
             return $model;
-        });
+        }));
 
         $q = $this->query($resource, $request);
 
@@ -642,6 +671,19 @@ class ResourceController extends Controller
 
         if ($resource === 'users') {
             $this->assertUserChange($request->user(), $model, $data);
+
+            $roleId = (int) ($data['role_id'] ?? $model->role_id);
+            $branchId = array_key_exists('branch_id', $data) ? $data['branch_id'] : $model->branch_id;
+
+            // Old accounts without a branch can still get a new name or phone number.
+            if ($roleId !== (int) $model->role_id || (int) $branchId !== (int) $model->branch_id) {
+                $data['branch_id'] = $this->access->branchFor($request->user(), $roleId, $branchId ? (int) $branchId : null);
+            }
+        }
+
+        if ($resource === 'roles' && array_key_exists('max_discount_percent', $data)
+            && (float) $data['max_discount_percent'] !== (float) $model->max_discount_percent) {
+            $this->access->assertCanSetDiscount($request->user(), $data['max_discount_percent'], $model);
         }
 
         if ($resource === 'expenses') {
@@ -665,7 +707,7 @@ class ResourceController extends Controller
 
         unset($data['permission_ids']);
 
-        DB::transaction(function () use (
+        $this->saveUnique(fn () => DB::transaction(function () use (
             $model,
             $resource,
             $data,
@@ -673,8 +715,14 @@ class ResourceController extends Controller
             $request
         ) {
             // "stock" and the joined names are not columns of the table.
-            $model = $model->newQuery()->findOrFail($model->id);
+            $model = $model->newQuery()->when($resource === 'products', fn ($q) => $q->lockForUpdate())->findOrFail($model->id);
             $before = $model->only(['status', 'role_id', 'email']);
+
+            if ($model instanceof Product && isset($data['cost_price'])) {
+                $this->costs->setManually($model, (string) $model->cost_price, number_format((float) $data['cost_price'], 4, '.', ''), $request->user()->id);
+                unset($data['cost_price']);
+            }
+
             $model->update($data);
 
             if ($resource === 'users') {
@@ -693,7 +741,7 @@ class ResourceController extends Controller
                     ]);
                 }
             }
-        });
+        }));
 
         return ApiResponse::success(
             new ApiResource(
@@ -776,9 +824,8 @@ class ResourceController extends Controller
             }
 
             if ($model instanceof Product) {
-                // The delete check allows only products without history. The opening stock is removed too.
-                InventoryMovement::query()->where('product_id', $model->id)->where('reason', 'Opening stock')->delete();
-                Inventory::query()->where('product_id', $model->id)->delete();
+                // The delete check allows only products that never had stock. Their empty stock rows go too.
+                Inventory::withoutGlobalScopes()->where('product_id', $model->id)->delete();
             }
 
             ActivityLogger::record(Str::snake(class_basename($model)).'.deleted', $model, [
@@ -786,6 +833,22 @@ class ResourceController extends Controller
             ]);
             $model->delete();
         });
+    }
+
+    /** Two people can save the same code at the same moment. The database accepts only the first one. */
+    private function saveUnique(\Closure $save): mixed
+    {
+        try {
+            return $save();
+        } catch (UniqueConstraintViolationException $e) {
+            foreach (['barcode_key' => 'barcode', 'sku' => 'sku', 'code' => 'code', 'email' => 'email'] as $column => $field) {
+                if (str_contains($e->getMessage(), "_{$column}_unique")) {
+                    throw ValidationException::withMessages([$field => ["This {$field} is already used."]]);
+                }
+            }
+
+            throw $e;
+        }
     }
 
     private function assertRoleNameIsFree(int $businessId, string $name): void

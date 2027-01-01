@@ -181,6 +181,12 @@ class Phase8CrudTest extends BaseTestCase
             'note' => 'Updated QA Expense',
         ])->assertOk();
 
+        // An approved expense is part of the reports. It must be rejected before it can be deleted.
+        $this->deleteJson("/api/v1/expenses/{$id}")->assertStatus(409);
+        $this->putJson("/api/v1/expenses/{$id}", [
+            'category' => 'Utilities', 'amount' => 25, 'date' => now()->toDateString(), 'status' => 'rejected',
+        ])->assertOk();
+
         // DELETE
         $this->deleteJson("/api/v1/expenses/{$id}")
             ->assertOk();

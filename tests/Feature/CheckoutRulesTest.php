@@ -90,6 +90,7 @@ class CheckoutRulesTest extends TestCase
 
     public function test_wholesale_uses_the_wholesale_price_only_when_it_is_set(): void
     {
+        $this->as('manager');
         // 1.50 + 1.25 = 2.75, tax 0.28 (0.275), total 3.03
         $this->checkout(['APPLE' => 1, 'BREAD' => 1], ['mode' => 'wholesale'])->assertCreated()
             ->assertJsonPath('data.subtotal', 2.75)->assertJsonPath('data.total', 3.03);
@@ -108,6 +109,8 @@ class CheckoutRulesTest extends TestCase
 
     public function test_stock_is_taken_from_the_selected_branch_only(): void
     {
+        $this->checkout(['APPLE' => 1], ['branch_id' => $this->branchB->id])->assertForbidden();
+        $this->as('admin');
         $this->checkout(['APPLE' => 1], ['branch_id' => $this->branchB->id])->assertStatus(422);
 
         Inventory::create(['business_id' => $this->shop->id, 'branch_id' => $this->branchB->id, 'product_id' => $this->apple->id, 'quantity' => 3]);

@@ -11,7 +11,10 @@ use Illuminate\Validation\ValidationException;
 
 class InventoryService
 {
-    public function __construct(private NotificationService $notifications) {}
+    /** numeric(15,3) in the database. */
+    private const MAX_STOCK = '999999999999.999';
+
+    public function __construct(private NotificationService $notifications, private CostService $costs) {}
 
     /**
      * Apply a signed quantity change for a product in a branch.
@@ -19,7 +22,11 @@ class InventoryService
      * Positive delta = stock in.
      * Negative delta = stock out.
      *
-     * Inventory, movement, and notification changes are atomic.
+     * With a unit cost, stock that comes in changes the weighted average cost.
+     *
+     * Inventory, movement, cost and notification changes are atomic.
+     * Callers with several products sort them by product ID, so two requests
+     * never wait for each other.
      */
     public function move(
         Product $product,
@@ -29,7 +36,8 @@ class InventoryService
         ?string $reason,
         ?string $reference,
         ?int $userId,
-        $source = null
+        $source = null,
+        ?string $unitCost = null
     ): InventoryMovement {
         return DB::transaction(function () use (
             $product,
@@ -39,7 +47,8 @@ class InventoryService
             $reason,
             $reference,
             $userId,
-            $source
+            $source,
+            $unitCost
         ) {
             // Validate and lock the branch.
             // The branch lock also coordinates concurrent stock updates
@@ -91,6 +100,9 @@ class InventoryService
                 ]);
             }
 
+            // The product lock keeps the total stock and the average cost together.
+            $cost = (string) Product::withoutGlobalScopes()->whereKey($product->id)->lockForUpdate()->value('cost_price');
+
             // Explicitly filter business_id because withoutGlobalScopes()
             // bypasses the BelongsToBusiness global scope.
             $inventory = Inventory::withoutGlobalScopes()
@@ -127,6 +139,16 @@ class InventoryService
                 ]);
             }
 
+            if (bccomp($after, self::MAX_STOCK, 3) > 0) {
+                throw ValidationException::withMessages([
+                    'quantity' => ["The stock of {$product->name} would be too large."],
+                ]);
+            }
+
+            if ($unitCost !== null && $sign > 0) {
+                $cost = $this->costs->addStock($product, $delta, $unitCost, (string) $reason, $reference, $userId);
+            }
+
             // Update inventory quantity.
             $inventory->update([
                 'quantity' => $after,
@@ -147,6 +169,7 @@ class InventoryService
                     ? get_class($source)
                     : null,
                 'source_id' => $source?->id,
+                'unit_cost' => $cost,
             ]);
 
             // Create a low-stock notification when necessary.

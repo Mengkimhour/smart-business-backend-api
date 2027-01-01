@@ -3,6 +3,7 @@
 namespace App\Http\Resources;
 
 use App\Models\Product;
+use App\Support\CostVisibility;
 use Illuminate\Http\Resources\Json\JsonResource;
 
 /** Generic resource: exposes model attributes + loaded relations flattened as *_name fields expected by the UI. */
@@ -28,6 +29,10 @@ class ApiResource extends JsonResource
         if ($this->resource instanceof Product) {
             $data['stock'] = (float) ($data['stock'] ?? $this->resource->stock);
             $data['stock_status'] = $this->resource->stock_status;
+
+            if (! CostVisibility::allowed($request->user())) {
+                unset($data['cost_price']);
+            }
         }
         if ($this->resource->relationLoaded('items')) {
             $data['items_count'] = (float) $this->resource->items->sum('quantity');

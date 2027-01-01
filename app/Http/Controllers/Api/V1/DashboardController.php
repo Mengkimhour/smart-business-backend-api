@@ -8,6 +8,7 @@ use App\Services\FinancialService;
 use App\Services\PeriodService;
 use App\Services\ReportService;
 use App\Support\ApiResponse;
+use App\Support\CostVisibility;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
@@ -30,7 +31,9 @@ class DashboardController extends Controller
             ],
         ]);
 
-        return ApiResponse::success($service->summary($request->user()->business_id, $data['range'] ?? 'last30', $data['from'] ?? null, $data['to'] ?? null, $data['branch_id'] ?? null));
+        return ApiResponse::success(CostVisibility::dashboard($service->summary(
+            $request->user()->business_id, $data['range'] ?? 'last30', $data['from'] ?? null, $data['to'] ?? null, $this->branch($request, $data)
+        ), $request->user()));
     }
 
     public function reports(Request $request, ReportService $service)
@@ -46,14 +49,20 @@ class DashboardController extends Controller
             ],
         ]);
 
-        return ApiResponse::success($service->overview(
+        return ApiResponse::success(CostVisibility::report($service->overview(
             $request->user()->business_id,
             $data['range'] ?? 'last30',
             $data['from'] ?? null,
             $data['to'] ?? null,
-            isset($data['branch_id']) ? (int) $data['branch_id'] : null,
+            $this->branch($request, $data),
             $request->routeIs('reports.export')
-        ));
+        ), $request->user()));
+    }
+
+    /** The branch that the user asked for, or the only branch where this user may work. */
+    private function branch(Request $request, array $data): ?int
+    {
+        return $request->user()->branchFilter(isset($data['branch_id']) ? (int) $data['branch_id'] : null);
     }
 
     /** Totals for the cards at the top of the expense page. */
@@ -63,11 +72,13 @@ class DashboardController extends Controller
             'range' => ['nullable', 'string', 'max:20'],
             'from' => ['nullable', 'date_format:Y-m-d'],
             'to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from'],
+            'branch_id' => ['nullable', 'integer'],
         ]);
 
         return ApiResponse::success($finance->expenseSummary(
             $request->user()->business_id,
-            app(PeriodService::class)->bounds($data['range'] ?? 'thisMonth', $data['from'] ?? null, $data['to'] ?? null)
+            app(PeriodService::class)->bounds($data['range'] ?? 'thisMonth', $data['from'] ?? null, $data['to'] ?? null),
+            $this->branch($request, $data)
         ));
     }
 }

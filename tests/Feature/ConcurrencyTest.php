@@ -14,6 +14,7 @@ use App\Models\User;
 use App\Models\UserInvitation;
 use App\Services\InventoryTransferService;
 use App\Services\InvitationService;
+use App\Services\OrderCancellationService;
 use App\Services\PasswordResetService;
 use App\Services\PurchaseService;
 use App\Services\RefundService;
@@ -173,7 +174,7 @@ class ConcurrencyTest extends BaseTestCase
         $sale = $this->checkout($product, 5);
         $item = $sale->items()->value('id');
         $done = $this->together(fn (int $i) => $i % 2
-            ? app(SaleService::class)->cancel(Sale::findOrFail($sale->id), $this->user())
+            ? app(OrderCancellationService::class)->cancel($sale->id, $this->user(), ['reason' => 'Wrong order'])
             : app(RefundService::class)->create($sale->id, $this->user(), [
                 'items' => [['sale_item_id' => $item, 'qty' => 5]], 'method' => 'cash', 'reason' => 'x',
             ]));
@@ -186,7 +187,7 @@ class ConcurrencyTest extends BaseTestCase
     {
         $product = $this->product('SKU-1005', 20);
         $sale = $this->checkout($product, 4);
-        $this->together(fn () => app(SaleService::class)->cancel($sale, $this->user()));
+        $this->together(fn () => app(OrderCancellationService::class)->cancel($sale->id, $this->user(), ['reason' => 'Wrong order']));
         $this->assertSame(20.0, $this->stock($product));
         $this->assertSame('cancelled', $sale->fresh()->status);
     }

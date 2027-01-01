@@ -77,8 +77,14 @@ class HistoryProtectionTest extends TestCase
             ->assertCreated()->json('data.id');
 
         $this->postJson('/api/v1/products/bulk-delete', ['ids' => [$this->apple->id, $new]])->assertOk()
-            ->assertJsonPath('data.deleted', 1)->assertJsonPath('data.skipped.0.name', 'Apple');
-        $this->assertDatabaseMissing('products', ['id' => $new]);
+            ->assertJsonPath('data.deleted', 0)->assertJsonPath('data.skipped.0.name', 'Apple')->assertJsonPath('data.skipped.1.name', 'Mistake');
+        // Also the opening stock of a new product is a stock movement, so the product stays.
+        $this->assertDatabaseHas('inventory_movements', ['product_id' => $new, 'reason' => 'Opening stock']);
+
+        $never = $this->postJson('/api/v1/products', ['name' => 'Never used', 'sku' => 'NEVER', 'cost_price' => 1, 'selling_price' => 2])
+            ->assertCreated()->json('data.id');
+        $this->deleteJson("/api/v1/products/{$never}")->assertOk();
+        $this->assertDatabaseMissing('products', ['id' => $never]);
         $this->assertDatabaseHas('inventory_movements', ['product_id' => $this->apple->id]);
 
         $this->putJson("/api/v1/products/{$this->apple->id}", ['name' => 'Apple', 'sku' => 'APPLE', 'cost_price' => 1, 'selling_price' => 2, 'status' => 'inactive'])->assertOk();
@@ -108,12 +114,14 @@ class HistoryProtectionTest extends TestCase
         $this->assertDatabaseHas('products', ['id' => $foreign->id]);
     }
 
-    public function test_stock_adjustment_without_a_reason(): void
+    public function test_a_stock_adjustment_needs_a_reason(): void
     {
-        $this->postJson('/api/v1/inventory/adjust', ['product_id' => $this->apple->id, 'type' => 'in', 'qty' => 5])->assertOk()->assertJsonPath('data.stock', 105);
-        $this->postJson('/api/v1/inventory/adjust', ['product_id' => $this->apple->id, 'type' => 'out', 'qty' => 2, 'reason' => null, 'branch_id' => $this->branchA->id])->assertOk();
-        $this->assertSame(['Manual adjustment', 'Manual adjustment'], InventoryMovement::orderBy('id')->pluck('reason')->all());
-        $this->postJson('/api/v1/inventory/adjust', ['product_id' => $this->apple->id, 'type' => 'out', 'qty' => 1000])->assertStatus(422);
+        $this->postJson('/api/v1/inventory/adjust', ['product_id' => $this->apple->id, 'type' => 'in', 'qty' => 5])->assertStatus(422)->assertJsonValidationErrors('reason');
+        $this->postJson('/api/v1/inventory/adjust', ['product_id' => $this->apple->id, 'type' => 'in', 'qty' => 5, 'reason' => 'Counted again'])->assertOk()->assertJsonPath('data.stock', 105);
+        $this->postJson('/api/v1/inventory/adjust', ['product_id' => $this->apple->id, 'type' => 'out', 'qty' => 2, 'reason' => '  ', 'branch_id' => $this->branchA->id])->assertStatus(422);
+        $this->postJson('/api/v1/inventory/adjust', ['product_id' => $this->apple->id, 'type' => 'out', 'qty' => 2, 'reason' => 'Damaged', 'branch_id' => $this->branchA->id])->assertOk();
+        $this->assertSame(['Counted again', 'Damaged'], InventoryMovement::orderBy('id')->pluck('reason')->all());
+        $this->postJson('/api/v1/inventory/adjust', ['product_id' => $this->apple->id, 'type' => 'out', 'qty' => 1000, 'reason' => 'Damaged'])->assertStatus(422)->assertJsonValidationErrors('items');
         $this->assertSame(103.0, $this->stock($this->apple));
         $this->assertSame(0, Sale::count());
     }

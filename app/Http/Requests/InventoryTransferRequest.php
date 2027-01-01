@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Support\Limits;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -65,6 +66,7 @@ class InventoryTransferRequest extends FormRequest
                 'required',
                 'numeric',
                 'gt:0',
+                'max:'.Limits::QUANTITY,
                 'regex:/^\d{1,12}(\.\d{1,3})?$/',
             ],
         ];

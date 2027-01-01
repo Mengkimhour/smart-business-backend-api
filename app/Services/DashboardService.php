@@ -55,7 +55,7 @@ class DashboardService
         // All orders of the period, also pending and cancelled ones.
         $orders = Sale::withoutGlobalScopes()
             ->where('business_id', $businessId)
-            ->when($branchId, fn ($q) => $q->where('branch_id', $branchId));
+            ->when($branchId !== null, fn ($q) => $q->where('branch_id', $branchId));
 
         $statuses = (clone $orders)
             ->whereBetween('created_at', [$period['start'], $period['end']])
@@ -94,7 +94,7 @@ class DashboardService
                 'total' => (float) $o->total,
                 'status' => $o->status,
                 'payment_status' => $o->payment_status,
-                'customer_name' => $o->customer?->name,
+                'customer_name' => $o->customer_name ?? $o->customer?->name,
                 'user_name' => $o->user?->name,
                 'items_count' => (int) $o->items_count,
                 'created_at' => $o->created_at,
@@ -151,7 +151,7 @@ class DashboardService
         return Customer::withoutGlobalScopes()
             ->where('customers.business_id', $businessId)
             ->whereBetween('customers.created_at', [$period['start'], $period['end']])
-            ->when($branchId, fn ($q) => $q->whereExists(fn ($e) => $e->selectRaw('1')->from('sales')
+            ->when($branchId !== null, fn ($q) => $q->whereExists(fn ($e) => $e->selectRaw('1')->from('sales')
                 ->whereColumn('sales.customer_id', 'customers.id')
                 ->where('sales.branch_id', $branchId)))
             ->count();

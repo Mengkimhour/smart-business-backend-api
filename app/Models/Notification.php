@@ -11,7 +11,7 @@ class Notification extends Model
 
     protected $table = 'notifications';
 
-    protected $fillable = ['business_id', 'user_id', 'type', 'title', 'message', 'link', 'read_at'];
+    protected $fillable = ['business_id', 'branch_id', 'user_id', 'type', 'title', 'message', 'link', 'read_at'];
 
     protected $casts = ['read_at' => 'datetime'];
 }
