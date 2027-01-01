@@ -6,7 +6,7 @@ cd /var/www/html
 fail() { echo "sbs: $*" >&2; exit 1; }
 
 check_settings() {
-    [ -n "${APP_KEY:-}" ] || fail 'APP_KEY is empty. Create one: docker run --rm sbs-api php artisan key:generate --show'
+    [ -n "${APP_KEY:-}" ] || fail 'APP_KEY is empty. Create one with "php artisan key:generate --show" (see DEPLOYMENT.md).'
     [ "${APP_ENV:-}" = production ] || fail 'APP_ENV must be "production".'
     case "${APP_DEBUG:-false}" in false | 0 | '') ;; *) fail 'APP_DEBUG must be false. It would show secrets to visitors.' ;; esac
     case "${DB_PASSWORD:-}" in '' | password | secret | change-me* | CHANGE*) fail 'DB_PASSWORD is empty or a common word.' ;; esac

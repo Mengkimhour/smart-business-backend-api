@@ -3,6 +3,10 @@
 .env.*
 .git
 .github
+.git-blame-ignore-revs
+.gitignore
+.dockerignore
+.editorconfig
 vendor
 node_modules
 storage/app/public/*
@@ -18,3 +22,8 @@ public/storage
 *.dump
 *.sql
 *.tar.gz
+*.pem
+*.key
+README.md
+compose*.yaml
+pint.json
