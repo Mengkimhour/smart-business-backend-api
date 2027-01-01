@@ -8,7 +8,8 @@ ARG PHP_VERSION=8.5
 FROM php:${PHP_VERSION}-fpm-alpine AS base
 
 # fcgi: the health check talks to PHP-FPM directly. tini: passes stop signals on and removes dead processes.
-RUN apk add --no-cache fcgi tini icu-libs icu-data-full libpq libpng libjpeg-turbo libwebp libzip oniguruma \
+# apk upgrade: security fixes that are newer than the base image
+RUN apk upgrade --no-cache && apk add --no-cache fcgi tini icu-libs icu-data-full libpq libpng libjpeg-turbo libwebp libzip oniguruma \
     && apk add --no-cache --virtual .build $PHPIZE_DEPS icu-dev postgresql-dev libpng-dev libjpeg-turbo-dev libwebp-dev libzip-dev oniguruma-dev linux-headers \
     && docker-php-ext-configure gd --with-jpeg --with-webp \
     && docker-php-ext-install -j"$(nproc)" bcmath gd intl pcntl pdo_pgsql zip \

@@ -5,6 +5,7 @@
 .github
 .git-blame-ignore-revs
 .gitignore
+.dockerignore
 .editorconfig
 vendor
 node_modules
