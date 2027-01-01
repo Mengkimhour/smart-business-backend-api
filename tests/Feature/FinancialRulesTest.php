@@ -52,10 +52,11 @@ class FinancialRulesTest extends TestCase
         $first = $this->sell(['APPLE' => 10], ['discount_percent' => 10]);
         // Sale 2: 4 breads by card. 5.00, tax 0.50, cost 2.00
         $this->sell(['BREAD' => 4], ['payment_method' => 'card']);
-        // Not revenue: an old QR order that is not paid, and a cancelled order.
+        // Not revenue: an old QR order that is not paid.
+        // Sale 3 is cancelled on the same day: 10.00 in and 10.00 out. Both stay visible.
         $this->oldQrSale(['APPLE' => 50]);
         $cancelled = $this->sell(['APPLE' => 5]);
-        $this->patchJson("/api/v1/orders/{$cancelled->id}", ['status' => 'cancelled'])->assertOk();
+        $this->patchJson("/api/v1/orders/{$cancelled->id}", ['status' => 'cancelled', 'reason' => 'Wrong order'])->assertOk();
         // Refund 2 of the 10 apples: net 3.60, tax 0.36, cost 2.00 goes back to stock
         $this->postJson("/api/v1/orders/{$first->id}/refunds", [
             'items' => [['sale_item_id' => $first->items()->value('id'), 'qty' => 2]], 'method' => 'cash', 'reason' => 'x',
@@ -67,12 +68,12 @@ class FinancialRulesTest extends TestCase
         }
 
         $report = $this->report();
-        // Revenue 18.00 + 5.00 - 3.60 = 19.40. Cost 10 + 2 - 2 = 10. Gross profit 9.40. Net 9.40 - 5 = 4.40
+        // Revenue 18.00 + 5.00 + 10.00 - 3.60 - 10.00 = 19.40. Cost 10 + 2 + 5 - 2 - 5 = 10. Gross profit 9.40. Net 9.40 - 5 = 4.40
         $this->assertEquals(19.4, $report['sales']['revenue']);
-        $this->assertEquals(3.6, $report['sales']['refunds']);
+        $this->assertEquals(13.6, $report['sales']['refunds']);
         $this->assertEquals(1.94, $report['sales']['tax']); // 1.80 + 0.50 - 0.36
         $this->assertEquals(21.34, $report['sales']['collected']);
-        $this->assertEquals(2, $report['sales']['orders']);
+        $this->assertEquals(3, $report['sales']['orders']);
         $this->assertEquals(12, $report['sales']['unitsSold']);
         $this->assertEquals(10, $report['profit']['cogs']);
         $this->assertEquals(9.4, $report['profit']['grossProfit']);
@@ -91,13 +92,13 @@ class FinancialRulesTest extends TestCase
 
         $dashboard = $this->dashboard();
         $this->assertEquals(19.4, $dashboard['kpis']['revenue']['value']);
-        $this->assertEquals(2, $dashboard['kpis']['orders']['value']);
+        $this->assertEquals(3, $dashboard['kpis']['orders']['value']);
         $this->assertEquals(9.4, $dashboard['kpis']['grossProfit']['value']);
         $this->assertEqualsWithDelta(19.4, collect($dashboard['byCategory'])->sum('value'), 0.001);
 
         // The same numbers directly from the database.
         $this->assertEqualsWithDelta(21.34,
-            Payment::where('status', 'paid')->where('payable_type', Sale::class)->sum('amount') - Refund::sum('total'), 0.001);
+            Payment::whereIn('status', ['paid', 'refunded'])->where('payable_type', Sale::class)->sum('amount') - Refund::sum('total'), 0.001);
     }
 
     public function test_an_unpaid_old_qr_order_counts_only_after_the_approval(): void

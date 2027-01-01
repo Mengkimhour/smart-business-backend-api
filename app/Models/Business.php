@@ -22,6 +22,8 @@ class Business extends Model
         'low_stock_threshold',
         'receipt_footer',
         'notification_settings',
+        'cash_rounding_increment',
+        'cash_rounding_method',
     ];
 
     protected $casts = [

@@ -141,8 +141,8 @@ class BakongRemovalTest extends TestCase
         $this->assertEquals(4, $report['sales']['revenue']);
         $this->assertEquals([['method' => $method, 'amount' => 4.4]], collect($report['payments'])->map(fn ($p) => ['method' => $p['method'], 'amount' => $p['amount']])->all());
 
-        $this->patchJson("/api/v1/orders/{$sale['id']}", ['status' => 'cancelled'])->assertOk();
-        $this->patchJson("/api/v1/orders/{$sale['id']}", ['status' => 'cancelled'])->assertOk();
+        $this->patchJson("/api/v1/orders/{$sale['id']}", ['status' => 'cancelled', 'reason' => 'Wrong order'])->assertOk();
+        $this->patchJson("/api/v1/orders/{$sale['id']}", ['status' => 'cancelled', 'reason' => 'Wrong order'])->assertOk();
         $this->assertSame(100.0, $this->stock($this->apple));
         $this->assertSame(1, InventoryMovement::where('type', 'in')->count());
         $this->assertEquals(0, $this->getJson('/api/v1/reports/overview?range=today')->json('data.sales.revenue'));
@@ -183,7 +183,7 @@ class BakongRemovalTest extends TestCase
         $this->travel(3)->days();
         $this->artisan('schedule:run')->assertSuccessful();
 
-        $this->patchJson("/api/v1/orders/{$sale->id}", ['status' => 'cancelled'])->assertStatus(409);
+        $this->patchJson("/api/v1/orders/{$sale->id}", ['status' => 'cancelled', 'reason' => 'Wrong order'])->assertStatus(409);
         $this->patchJson("/api/v1/orders/{$sale->id}", ['status' => 'completed'])->assertStatus(422);
         $this->postJson("/api/v1/orders/{$sale->id}/mark-paid", ['method' => 'cash'])->assertStatus(422);
         $this->deleteJson("/api/v1/orders/{$sale->id}")->assertStatus(422);

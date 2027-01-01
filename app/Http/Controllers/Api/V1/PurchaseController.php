@@ -7,6 +7,8 @@ use App\Models\Purchase;
 use App\Services\PurchaseService;
 use App\Support\ApiResponse;
 use App\Support\BusinessTime;
+use App\Support\CostVisibility;
+use App\Support\Limits;
 use App\Support\Search;
 use Illuminate\Http\Request;
 
@@ -24,6 +26,18 @@ class PurchaseController extends Controller
             'items'
         );
 
+        $filters = $request->validate([
+            'status' => ['nullable', 'in:all,ordered,received,cancelled'],
+            'payment_status' => ['nullable', 'in:all,paid,unpaid,partial,refunded'],
+            'supplier_id' => Limits::ID_FILTER,
+            'branch_id' => Limits::ID_FILTER,
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d'],
+        ]);
+
+        // Archived purchases stay in every report. They are only hidden in the normal list.
+        $request->boolean('archived') ? $q->whereNotNull('archived_at') : $q->whereNull('archived_at');
+
         if ($s = trim((string) $request->query('search'))) {
             $q->where(
                 fn ($w) => $w
@@ -38,16 +52,12 @@ class PurchaseController extends Controller
         foreach (
             ['status', 'payment_status', 'supplier_id', 'branch_id'] as $f
         ) {
-            if (
-                ($v = $request->query($f))
-                && $v !== 'all'
-            ) {
+            if (($v = $filters[$f] ?? null) !== null && $v !== 'all') {
                 $q->where($f, $v);
             }
         }
 
-        $dates = $request->validate(['from' => ['nullable', 'date_format:Y-m-d'], 'to' => ['nullable', 'date_format:Y-m-d']]);
-        BusinessTime::whereDays($q, 'created_at', $dates['from'] ?? null, $dates['to'] ?? null);
+        BusinessTime::whereDays($q, 'created_at', $filters['from'] ?? null, $filters['to'] ?? null);
 
         $q->orderBy(
             in_array(
@@ -89,7 +99,7 @@ class PurchaseController extends Controller
     {
         $data = $request->validate($this->rules() + [
             'payment_status' => ['nullable', 'in:paid,unpaid,partial'],
-            'amount_paid' => ['nullable', 'numeric', 'min:0'],
+            'amount_paid' => ['nullable', 'numeric', 'min:0', 'max:'.config('sbs.max_order_total')],
             'payment_method' => ['nullable', 'in:cash,card,bank_transfer'],
             'payment_reference' => ['nullable', 'string', 'max:80'],
         ]);
@@ -127,7 +137,7 @@ class PurchaseController extends Controller
     public function pay(Request $request, int $id)
     {
         $data = $request->validate([
-            'amount' => ['required', 'numeric', 'gt:0', 'decimal:0,2'],
+            'amount' => ['required', 'numeric', 'gt:0', 'max:'.config('sbs.max_order_total'), 'decimal:0,2'],
             'method' => ['required', 'in:cash,card,bank_transfer'],
             'reference' => ['nullable', 'string', 'max:80'],
         ]);
@@ -137,11 +147,12 @@ class PurchaseController extends Controller
         ), 'Payment saved');
     }
 
-    public function destroy(int $id)
+    /** Archive a purchase. It leaves the list, but nothing is deleted. */
+    public function destroy(Request $request, int $id)
     {
-        $this->purchases->delete(Purchase::findOrFail($id));
+        $this->purchases->archive(Purchase::findOrFail($id)->id, $request->user());
 
-        return ApiResponse::success(null, 'Deleted');
+        return ApiResponse::success(null, 'Archived');
     }
 
     public function bulkDestroy(Request $request)
@@ -151,23 +162,23 @@ class PurchaseController extends Controller
             'ids.*' => ['integer'],
         ])['ids'];
 
-        $deleted = 0;
+        $archived = 0;
         $skipped = [];
 
-        foreach (Purchase::whereIn('id', $ids)->orderBy('id')->get() as $purchase) {
-            if ($reason = $this->purchases->whyNotDelete($purchase)) {
+        foreach (Purchase::whereIn('id', $ids)->whereNull('archived_at')->orderBy('id')->get() as $purchase) {
+            if ($reason = $this->purchases->whyNotArchive($purchase)) {
                 $skipped[] = ['id' => $purchase->id, 'name' => $purchase->number, 'reason' => $reason];
 
                 continue;
             }
 
-            $this->purchases->delete($purchase);
-            $deleted++;
+            $this->purchases->archive($purchase->id, $request->user());
+            $archived++;
         }
 
         return ApiResponse::success(
-            ['deleted' => $deleted, 'skipped' => $skipped],
-            $skipped === [] ? "$deleted deleted" : "$deleted deleted, ".count($skipped).' not deleted'
+            ['deleted' => $archived, 'skipped' => $skipped],
+            $skipped === [] ? "$archived archived" : "$archived archived, ".count($skipped).' not archived'
         );
     }
 
@@ -180,8 +191,8 @@ class PurchaseController extends Controller
             'note' => ['nullable', 'string', 'max:500'],
             'items' => ['required', 'array', 'min:1', 'max:200'],
             'items.*.product_id' => ['required', 'integer'],
-            'items.*.qty' => ['required', 'numeric', 'gt:0', 'max:9999999', 'decimal:0,3'],
-            'items.*.cost' => ['required', 'numeric', 'min:0', 'max:99999999', 'decimal:0,4'],
+            'items.*.qty' => ['required', 'numeric', 'gt:0', 'max:'.Limits::QUANTITY, 'decimal:0,3'],
+            'items.*.cost' => ['required', 'numeric', 'min:0', 'max:'.Limits::PRICE, 'decimal:0,4'],
         ];
     }
 
@@ -193,6 +204,20 @@ class PurchaseController extends Controller
     }
 
     private function serialize(Purchase $purchase): array
+    {
+        $data = $this->fields($purchase);
+
+        if (! CostVisibility::allowed(request()->user())) {
+            // Staff who only receive goods see what comes, but not what it costs.
+            $hidden = array_flip(['total', 'amount_paid', 'amount_due', 'payments']);
+            $data = array_diff_key($data, $hidden) + array_fill_keys(array_keys($hidden), null);
+            $data['items'] = $data['items']->map(fn ($item) => array_diff_key($item, ['cost' => 1, 'line_total' => 1]));
+        }
+
+        return $data;
+    }
+
+    private function fields(Purchase $purchase): array
     {
         return [
             'id' => $purchase->id,
@@ -237,6 +262,7 @@ class PurchaseController extends Controller
             'expected_at' => $purchase->expected_at,
             'received_at' => $purchase->received_at,
             'cancelled_at' => $purchase->cancelled_at,
+            'archived_at' => $purchase->archived_at,
             'created_at' => $purchase->created_at,
         ];
     }

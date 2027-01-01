@@ -13,7 +13,7 @@ use Illuminate\Validation\ValidationException;
 
 /**
  * ordered  -> can be edited, received or cancelled
- * received -> stock was added, only payments can change
+ * received -> stock was added and the average cost was calculated again. Only payments can change
  * cancelled -> final
  *
  * All costs and payments are in USD.
@@ -76,6 +76,7 @@ class PurchaseService
                 ? $this->resolveBranch($user, $data['branch_id'])
                 : $purchase->branch_id;
 
+            // The old lines are only marked as removed, so the change can be checked later.
             $purchase->items()->delete();
             $this->saveLines($purchase, $lines);
             $purchase->fill([
@@ -116,11 +117,12 @@ class PurchaseService
 
                 $this->inventory->move(
                     $item->product, $purchase->branch_id, (string) $item->quantity, 'in',
-                    'Purchase received', $purchase->number, $user->id, $purchase
+                    'Purchase received', $purchase->number, $user->id, $purchase, (string) $item->unit_cost
                 );
             }
 
             $purchase->update(['status' => 'received', 'received_at' => now()]);
+            ActivityLogger::record('purchase.received', $purchase, ['number' => $purchase->number, 'total' => $purchase->total]);
 
             return $purchase;
         });
@@ -182,30 +184,38 @@ class PurchaseService
         });
     }
 
-    /** Reason why the purchase cannot be deleted, or null. */
-    public function whyNotDelete(Purchase $purchase): ?string
+    /** Reason why the purchase cannot be archived, or null. */
+    public function whyNotArchive(Purchase $purchase): ?string
     {
         return match (true) {
-            $purchase->status === 'received' => 'Received purchases cannot be deleted.',
+            $purchase->status === 'received' => 'Received purchases cannot be archived.',
             $purchase->status === 'ordered' && (float) $purchase->amount_paid > 0 => 'This purchase has payments. Cancel it instead.',
             default => null,
         };
     }
 
-    public function delete(Purchase $purchase): void
+    /** The purchase leaves the list. Nothing is deleted, and reports still count it. */
+    public function archive(int $id, User $user): void
     {
-        DB::transaction(function () use ($purchase) {
-            $purchase = $this->lock($purchase->id);
+        DB::transaction(function () use ($id, $user) {
+            $purchase = $this->lock($id);
 
-            if ($reason = $this->whyNotDelete($purchase)) {
+            if ($purchase->archived_at) {
+                return;
+            }
+
+            if ($reason = $this->whyNotArchive($purchase)) {
                 abort(422, $reason);
             }
 
-            ActivityLogger::record('purchase.deleted', $purchase, [
+            if ($purchase->status === 'ordered') {
+                $purchase->fill(['status' => 'cancelled', 'cancelled_at' => now()]);
+            }
+
+            $purchase->fill(['archived_at' => now(), 'archived_by' => $user->id])->save();
+            ActivityLogger::record('purchase.archived', $purchase, [
                 'number' => $purchase->number, 'total' => $purchase->total, 'amount_paid' => $purchase->amount_paid,
             ]);
-            $purchase->payments()->delete();
-            $purchase->delete();
         });
     }
 
@@ -279,7 +289,11 @@ class PurchaseService
     private function resolveBranch(User $user, mixed $branchId): int
     {
         $branches = Branch::query()->where('business_id', $user->business_id)->where('status', 'active');
-        $branchId = $branchId ?? $user->branch_id ?? (clone $branches)->orderBy('id')->value('id');
+        $branchId = $branchId ?? $user->branch_id ?? $user->branchLimit() ?? (clone $branches)->orderBy('id')->value('id');
+
+        if ($branchId) {
+            $user->assertBranch((int) $branchId);
+        }
 
         if (! $branchId || ! $branches->whereKey($branchId)->exists()) {
             abort(422, 'A valid active branch is required.');
@@ -308,6 +322,10 @@ class PurchaseService
                 'product_id' => $product->id, 'name' => $product->name, 'sku' => $product->sku,
                 'quantity' => $qty, 'unit_cost' => $cost, 'line_total' => $line,
             ];
+        }
+
+        if (bccomp($total, (string) config('sbs.max_order_total'), 2) > 0) {
+            throw ValidationException::withMessages(['items' => ['The total of this purchase is too high. Check the quantities and costs.']]);
         }
 
         return [$lines, $total];

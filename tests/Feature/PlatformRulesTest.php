@@ -202,9 +202,14 @@ class PlatformRulesTest extends TestCase
         $this->getJson('/api/v1/settings/public')->assertOk()->assertJsonPath('data.business_name', null);
 
         Cache::flush();
-        DB::table('users')->where('business_id', '<>', $this->shop->id)->delete();
-        Business::whereKeyNot($this->shop->id)->get()->each->delete();
-        $this->getJson('/api/v1/settings/public')->assertOk()->assertJsonPath('data.business_name', 'Small Shop');
+        // A business with sales cannot be deleted. In this test the other ones are only hidden.
+        Business::addGlobalScope('only-this-shop', fn ($q) => $q->whereKey($this->shop->id));
+
+        try {
+            $this->getJson('/api/v1/settings/public')->assertOk()->assertJsonPath('data.business_name', 'Small Shop');
+        } finally {
+            Business::clearBootedModels();
+        }
     }
 
     public function test_images_are_saved_as_files(): void

@@ -9,7 +9,7 @@ class RefundItem extends Model
 {
     protected $fillable = ['refund_id', 'sale_item_id', 'product_id', 'quantity', 'net', 'unit_cost', 'restocked'];
 
-    protected $casts = ['quantity' => 'decimal:3', 'net' => 'decimal:2', 'unit_cost' => 'decimal:2', 'restocked' => 'boolean'];
+    protected $casts = ['quantity' => 'decimal:3', 'net' => 'decimal:2', 'unit_cost' => 'decimal:4', 'restocked' => 'boolean'];
 
     public function refund(): BelongsTo
     {

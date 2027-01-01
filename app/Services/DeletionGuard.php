@@ -3,9 +3,11 @@
 namespace App\Services;
 
 use App\Models\Branch;
+use App\Models\Customer;
 use App\Models\Expense;
 use App\Models\Product;
 use App\Models\Role;
+use App\Models\Supplier;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
@@ -21,10 +23,16 @@ class DeletionGuard
         return match (true) {
             $model instanceof Branch => $this->branch($model),
             $model instanceof Product => $this->product($model),
+            $model instanceof Customer => $this->customer($model),
+            $model instanceof Supplier => $this->supplier($model),
             $model instanceof Role => $this->role($model),
             $model instanceof User => $this->user($model, $actor),
-            $model instanceof Expense => $model->status !== 'pending' && ! $actor->hasPermission('expenses.approve')
-                ? [403, 'Only a user who can approve expenses can delete this expense.'] : null,
+            $model instanceof Expense => match (true) {
+                $model->status !== 'pending' && ! $actor->hasPermission('expenses.approve') => [403, 'Only a user who can approve expenses can delete this expense.'],
+                // An approved expense is part of the profit of its month.
+                $model->status === 'approved' => [409, 'An approved expense is part of the reports. Change its status to rejected instead.'],
+                default => null,
+            },
             default => null,
         };
     }
@@ -46,9 +54,9 @@ class DeletionGuard
 
     private function product(Product $product): ?array
     {
-        // A product that was created by mistake has only its opening stock. That is not history.
-        if (DB::table('inventory_movements')->where('product_id', $product->id)
-            ->where(fn ($q) => $q->where('reason', '<>', 'Opening stock')->orWhereNull('reason'))->exists()) {
+        // Stock movements are history, also the opening stock of a new product.
+        if (DB::table('inventory_movements')->where('product_id', $product->id)->exists()
+            || DB::table('inventory')->where('product_id', $product->id)->where('quantity', '<>', 0)->exists()) {
             return [409, 'This product has stock movements. Archive it instead, so its history stays.'];
         }
 
@@ -59,6 +67,18 @@ class DeletionGuard
         ]);
 
         return $used ? [409, "This product has {$used}. Archive it instead, so its history stays."] : null;
+    }
+
+    private function customer(Customer $customer): ?array
+    {
+        return $this->used($customer->id, ['orders' => ['sales', ['customer_id']]])
+            ? [409, 'This customer has orders. Set the customer to inactive instead, so the history stays.'] : null;
+    }
+
+    private function supplier(Supplier $supplier): ?array
+    {
+        return $this->used($supplier->id, ['purchases' => ['purchases', ['supplier_id']]])
+            ? [409, 'This supplier has purchases. Set the supplier to inactive instead, so the history stays.'] : null;
     }
 
     private function role(Role $role): ?array
@@ -87,8 +107,22 @@ class DeletionGuard
             return [403, $reason];
         }
 
-        return $this->access->isLastSuperAdmin($user)
-            ? [403, 'The last super admin cannot be deleted.'] : null;
+        if ($this->access->isLastSuperAdmin($user)) {
+            return [403, 'The last super admin cannot be deleted.'];
+        }
+
+        $used = $this->used($user->id, [
+            'sales' => ['sales', ['user_id', 'cancelled_by', 'archived_by']],
+            'payments' => ['payments', ['user_id', 'reviewed_by']],
+            'refunds' => ['refunds', ['user_id', 'confirmed_by']],
+            'purchases' => ['purchases', ['user_id', 'archived_by']],
+            'stock movements' => ['inventory_movements', ['user_id']],
+            'cancellations' => ['order_cancellations', ['requested_by', 'decided_by']],
+            'approvals' => ['sale_approvals', ['requested_by', 'approved_by']],
+            'expenses' => ['expenses', ['user_id']],
+        ]);
+
+        return $used ? [409, "This user has {$used}. Deactivate the account instead, so the history shows who did it."] : null;
     }
 
     /** @param array<string, array{0: string, 1: array<int, string>}> $places */

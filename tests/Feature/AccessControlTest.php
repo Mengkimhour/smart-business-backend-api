@@ -129,7 +129,8 @@ class AccessControlTest extends TestCase
             $this->getJson('/api/v1/auth/me')->assertOk();
             $this->getJson('/api/v1/settings/context')->assertOk()->assertJsonPath('data.business_name', 'Small Shop')
                 ->assertJsonPath('data.exchange_rate', 4000)->assertJsonMissingPath('data.bakong_account_id');
-            $this->getJson('/api/v1/branches/options')->assertOk()->assertJsonCount(2, 'data')->assertJsonMissingPath('data.0.address');
+            $this->getJson('/api/v1/branches/options')->assertOk()
+                ->assertJsonCount(in_array($role, ['super_admin', 'admin', 'accountant', 'auditor'], true) ? 2 : 1, 'data')->assertJsonMissingPath('data.0.address');
             $this->putJson('/api/v1/auth/profile', ['phone' => '012345'])->assertOk();
         }
 

@@ -75,7 +75,9 @@ class UnresolvedPaymentService
                 ]);
                 $sale->update(['status' => 'completed', 'payment_status' => 'paid']);
             } elseif ($sale->status === 'pending') {
-                app(SaleService::class)->cancel($sale, $user, paymentDecided: true);
+                app(OrderCancellationService::class)->cancel(
+                    $sale->id, $user, ['reason' => mb_substr("Payment rejected: {$note}", 0, 255)], paymentDecided: true
+                );
                 $payment->refresh();
                 $payment->update($review + ['status' => 'cancelled']);
             } else {

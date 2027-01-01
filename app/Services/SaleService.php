@@ -20,7 +20,9 @@ class SaleService
         private CurrencyService $currency,
         private InventoryService $inventory,
         private DocumentNumberService $numbers,
-        private NotificationService $notifications
+        private NotificationService $notifications,
+        private SaleApprovalService $approvals,
+        private CashRounding $rounding
     ) {}
 
     /**
@@ -36,13 +38,15 @@ class SaleService
     {
         $business = $user->business;
 
-        $branchId = (int) ($data['branch_id'] ?? $user->branch_id);
+        $branchId = (int) ($data['branch_id'] ?? $user->branch_id ?? $user->branchLimit());
 
         if (! $branchId) {
             throw ValidationException::withMessages([
                 'branch_id' => ['A branch is required.'],
             ]);
         }
+
+        $user->assertBranch($branchId);
 
         $fingerprint = $this->fingerprint($data, $branchId);
 
@@ -112,6 +116,11 @@ class SaleService
                     'branch_id' => ['Invalid or inactive branch.'],
                 ]);
             }
+
+            $approval = $this->approvals->check(
+                $user, $branchId, number_format($discountPct, 2, '.', ''), $isWholesale, $data['approval_token'] ?? null
+            );
+            $customer = $this->customer($data['customer_id'] ?? null);
 
             $subtotal = '0.00';
             $lines = [];
@@ -194,6 +203,12 @@ class SaleService
 
             $total = bcadd($taxable, $tax, 2);
 
+            if (bccomp($total, (string) config('sbs.max_order_total'), 2) > 0) {
+                throw ValidationException::withMessages([
+                    'items' => ['The total of this order is too high. Check the quantities.'],
+                ]);
+            }
+
             $this->assertExpectedTotal($data['expected_total'] ?? null, $total, count($lines));
 
             // Convert total to payment currency.
@@ -207,14 +222,21 @@ class SaleService
 
             $decimals = $this->currency->decimals($payCurrency);
 
+            // Only cash in riel can be rounded. The total of the order stays exact.
+            $increment = $paymentMethod === 'cash' ? (int) $business->cash_rounding_increment : 0;
+            $roundingDifference = $this->rounding->adjustment(
+                (string) $totalInCurrency, $payCurrency, $increment, $business->cash_rounding_method
+            );
+            $payable = bcadd((string) $totalInCurrency, $roundingDifference, $decimals);
+
             // "received" is always in the payment currency. Only cash can be
             // more than the total. Card and bank transfer are the exact amount.
             $received = $this->currency->round(
-                (string) ($paymentMethod === 'cash' ? $data['received'] ?? $totalInCurrency : $totalInCurrency),
+                (string) ($paymentMethod === 'cash' ? $data['received'] ?? $payable : $payable),
                 $decimals
             );
 
-            if (bccomp($received, (string) $totalInCurrency, $decimals) < 0) {
+            if (bccomp($received, $payable, $decimals) < 0) {
                 throw ValidationException::withMessages([
                     'received' => [
                         'Amount received is less than the total.',
@@ -222,11 +244,7 @@ class SaleService
                 ]);
             }
 
-            $change = bcsub($received, (string) $totalInCurrency, $decimals);
-
-            $customerId = ! empty($data['customer_id'])
-                ? Customer::whereKey($data['customer_id'])->value('id')
-                : null;
+            $change = bcsub($received, $payable, $decimals);
 
             $number = $this->numbers->next($business->id, 'sale');
 
@@ -234,7 +252,9 @@ class SaleService
             $sale = Sale::create([
                 'business_id' => $business->id,
                 'branch_id' => $branchId,
-                'customer_id' => $customerId,
+                'customer_id' => $customer?->id,
+                'customer_name' => $customer?->name,
+                'customer_phone' => $customer?->phone,
                 'user_id' => $user->id,
 
                 'number' => $number,
@@ -250,6 +270,9 @@ class SaleService
                 'currency' => $payCurrency,
                 'exchange_rate' => $rate,
                 'total_in_currency' => $totalInCurrency,
+                'cash_rounding' => $roundingDifference,
+                'rounding_increment' => $payCurrency === 'KHR' ? $increment : 0,
+                'rounding_method' => $payCurrency === 'KHR' && $increment > 0 ? $business->cash_rounding_method : null,
 
                 'status' => 'completed',
                 'payment_status' => 'paid',
@@ -258,6 +281,10 @@ class SaleService
                 'idempotency_fingerprint' => $fingerprint,
                 'note' => $data['note'] ?? null,
             ]);
+
+            if ($approval) {
+                $this->approvals->attach($approval, $sale);
+            }
 
             // Create sale items and deduct stock once.
             foreach ($lines as $line) {
@@ -341,6 +368,17 @@ class SaleService
         }
     }
 
+    /** A walk-in customer has no ID. An ID that does not exist is an error, never a walk-in sale. */
+    private function customer(mixed $id): ?Customer
+    {
+        if ($id === null) {
+            return null;
+        }
+
+        return Customer::query()->whereKey($id)->where('status', 'active')->first()
+            ?? throw ValidationException::withMessages(['customer_id' => ['This customer does not exist or is not active.']]);
+    }
+
     /** What the customer buys and how they pay. The same checkout always has the same value. */
     private function fingerprint(array $data, int $branchId): string
     {
@@ -403,18 +441,14 @@ class SaleService
      * already been returned.
      */
     private const TRANSITIONS = [
-        'pending' => ['completed', 'cancelled'],
-        'completed' => ['cancelled'],
+        'pending' => ['completed'],
+        'completed' => [],
         'cancelled' => [],
     ];
 
-    /** Change the status of an order. The check runs while the row is locked. */
-    public function changeStatus(Sale $sale, string $status, User $user): Sale
+    /** Complete an order. Cancelling has its own service, because it needs a reason and a permission. */
+    public function changeStatus(Sale $sale, string $status): Sale
     {
-        if ($status === 'cancelled') {
-            return $this->cancel($sale, $user);
-        }
-
         return DB::transaction(function () use ($sale, $status) {
             $sale = Sale::query()->whereKey($sale->id)->lockForUpdate()->firstOrFail();
 
@@ -449,7 +483,8 @@ class SaleService
                 abort(422, 'A cancelled order cannot be paid.');
             }
 
-            if ($sale->payment_status !== 'unpaid') {
+            // "partial" exists only on old orders. The rest of the money completes the payment.
+            if (! in_array($sale->payment_status, ['unpaid', 'partial'], true)) {
                 abort(422, 'This order is already paid.');
             }
 
@@ -457,12 +492,18 @@ class SaleService
                 abort(422, 'Approve or reject the old QR payment of this order.');
             }
 
+            $paid = (string) $sale->payments()->where('status', 'paid')->sum('amount');
+            $due = bcsub((string) $sale->total, $paid, 2);
+            $due = bccomp($due, '0', 2) > 0 ? $due : '0.00';
+
             $sale->payments()->create([
                 'business_id' => $sale->business_id,
                 'user_id' => $user->id,
                 'method' => $method,
-                'amount' => $sale->total,
-                'received' => $sale->total_in_currency ?? $sale->total,
+                'amount' => $due,
+                'received' => bccomp($paid, '0', 2) > 0
+                    ? $this->currency->fromBase($due, (string) $sale->currency, (string) $sale->exchange_rate)
+                    : $sale->total_in_currency ?? $sale->total,
                 'change_given' => 0,
                 'currency' => $sale->currency,
                 'exchange_rate' => $sale->exchange_rate,
@@ -507,103 +548,5 @@ class SaleService
                 $message,
                 'sales_business_id_idempotency_key_unique'
             );
-    }
-
-    /**
-     * Cancel a sale and restore its inventory.
-     *
-     * Locking the sale row prevents concurrent cancellation requests
-     * from restoring the same inventory more than once.
-     *
-     * An order with an undecided old QR payment is not cancelled, because the
-     * customer may have paid. $paymentDecided is true when a manager rejects it.
-     */
-    public function cancel(Sale $sale, User $user, bool $paymentDecided = false): Sale
-    {
-        return DB::transaction(function () use ($sale, $user, $paymentDecided) {
-
-            // Reload and lock the sale row.
-            $sale = Sale::query()
-                ->whereKey($sale->id)
-                ->lockForUpdate()
-                ->firstOrFail();
-
-            // Check status after acquiring the lock.
-            if ($sale->status === 'cancelled') {
-                return $sale->load('items', 'payments');
-            }
-
-            if (! $paymentDecided) {
-                app(UnresolvedPaymentService::class)->assertDecided($sale);
-            }
-
-            if ($sale->refunds()->exists()) {
-                abort(422, 'This order has refunds. Refund the remaining items instead of cancelling it.');
-            }
-
-            // Lock the payments after the sale, like the payment review does.
-            $sale->payments()
-                ->orderBy('id')
-                ->lockForUpdate()
-                ->get();
-
-            // Reload items and products inside the transaction.
-            $items = $sale->items()
-                ->with('product')
-                ->get();
-
-            foreach ($items as $item) {
-                // Product may have been deleted because the
-                // sale_items.product_id foreign key uses nullOnDelete.
-                if (! $item->product) {
-                    continue;
-                }
-
-                // Restore stock for this sale item.
-                $this->inventory->move(
-                    $item->product,
-                    $sale->branch_id,
-                    (string) $item->quantity,
-                    'in',
-                    'Order cancelled',
-                    $sale->number,
-                    $user->id,
-                    $sale
-                );
-            }
-
-            // Determine whether the sale was paid before cancellation.
-            $wasPaid = $sale->payment_status === 'paid';
-
-            // Update the sale.
-            $sale->update([
-                'status' => 'cancelled',
-                'payment_status' => $wasPaid
-                    ? 'refunded'
-                    : $sale->payment_status,
-            ]);
-
-            // Update associated paid payments.
-            // Include legacy records whose payment status is null.
-            if ($wasPaid) {
-                $sale->payments()
-                    ->where(function ($query) {
-                        $query->where('status', 'paid')
-                            ->orWhereNull('status');
-                    })
-                    ->update([
-                        'status' => 'refunded',
-                    ]);
-            } else {
-                // Cancel pending payments.
-                $sale->payments()
-                    ->whereIn('status', ['pending', 'needs_review'])
-                    ->update([
-                        'status' => 'cancelled',
-                    ]);
-            }
-
-            return $sale->fresh('items', 'payments');
-        });
     }
 }

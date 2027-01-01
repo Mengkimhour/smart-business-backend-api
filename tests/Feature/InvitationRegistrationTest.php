@@ -164,7 +164,7 @@ class InvitationRegistrationTest extends TestCase
             'email' => $invitedEmail,
             'business_id' => $admin->business_id,
             'role_id' => $role->id,
-            'branch_id' => null,
+            'branch_id' => $admin->branch_id, // the branch of the person who invited, because none was chosen
         ]);
     }
 

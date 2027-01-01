@@ -105,6 +105,8 @@ class InventoryTransferController extends Controller
     public function store(InventoryTransferRequest $request)
     {
         $user = $request->user();
+        // Stock can only be sent from the own branch. The other branch may be any active branch.
+        $user->assertBranch((int) $request->validated('from_branch_id'));
 
         $transfer = $this->transferService->transfer(
             $request->validated(),

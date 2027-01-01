@@ -2,9 +2,11 @@
 
 namespace App\Services;
 
+use App\Models\Branch;
 use App\Models\Permission;
 use App\Models\Role;
 use App\Models\User;
+use Illuminate\Validation\ValidationException;
 
 /** Who may change which user and which role. */
 class AccessControlService
@@ -75,6 +77,47 @@ class AccessControlService
         if ($this->rank($role) < 2 && ! $this->coversRole($actor, $role)) {
             abort(403, 'You cannot give a role that has more permissions than you have.');
         }
+    }
+
+    /**
+     * The branch for a new or changed account. Staff who are limited to one branch need a branch,
+     * or they could not work. Without a choice it is the branch of the person who adds them.
+     * Somebody who is limited to one branch can only add people to that branch.
+     */
+    public function branchFor(User $actor, int $roleId, ?int $branchId): ?int
+    {
+        $limit = $actor->branchLimit();
+
+        if ($limit !== null && ($branchId ?? $limit) !== $limit) {
+            throw ValidationException::withMessages(['branch_id' => ['You can only choose your own branch.']]);
+        }
+
+        if ($branchId !== null || $limit !== null) {
+            return $branchId ?? $limit;
+        }
+
+        $role = Role::query()->where('business_id', $actor->business_id)->find($roleId);
+        $everyBranch = self::slug($role) === 'super_admin' || $role?->permissions()->where('name', 'branches.all')->exists();
+
+        if ($everyBranch || Branch::query()->where('status', 'active')->count() <= 1) {
+            return null;
+        }
+
+        return $actor->branch_id ?? throw ValidationException::withMessages([
+            'branch_id' => ['Choose a branch. This role may work in one branch only.'],
+        ]);
+    }
+
+    public function assertCanSetDiscount(User $actor, mixed $percent, ?Role $role = null): void
+    {
+        if (($percent === null && $role === null) || $this->isSuperAdmin($actor)) {
+            return;
+        }
+
+        abort_unless($actor->hasPermission('roles.manage'), 403, 'You do not have permission to change the discount limit of a role.');
+        abort_if($role !== null && $actor->role_id === $role->id, 403, 'You cannot change the discount limit of your own role.');
+        abort_if($role !== null && $this->rank($role) >= 2, 403, 'Only a super admin can change this role.');
+        abort_if((float) $percent > (float) $actor->maxDiscount(), 403, 'You cannot give a higher discount limit than your own.');
     }
 
     /**

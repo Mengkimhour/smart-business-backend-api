@@ -16,9 +16,12 @@ use Illuminate\Support\Facades\DB;
 /**
  * The only place that defines the money rules for the dashboard, reports and customer totals.
  *
- * - A sale counts when it is completed and paid (Sale::scopeRecognized).
+ * - A sale counts on the day when it is paid (sales.recognized_at), not when it was saved.
+ *   An order that is waiting, unpaid or paid only in part is not revenue yet.
  * - Revenue = subtotal - discount - refunds. Sales tax is not revenue.
- * - A refund counts on the day it was made, not on the day of the sale.
+ * - A refund, and the cancellation of a paid order, counts on the day it was made. The day of
+ *   the sale never changes: 100 USD sold in January and cancelled in February is +100 in
+ *   January and -100 in February.
  * - Cost = cost of the sold items - cost of returned items that went back to stock.
  * - Only approved expenses reduce the profit.
  * - All amounts are in USD.
@@ -30,8 +33,8 @@ class FinancialService
     {
         return Sale::withoutGlobalScopes()->recognized()
             ->where('sales.business_id', $businessId)
-            ->whereBetween('sales.created_at', [$period['start'], $period['end']])
-            ->when($branchId, fn ($q) => $q->where('sales.branch_id', $branchId));
+            ->whereBetween('sales.recognized_at', [$period['start'], $period['end']])
+            ->when($branchId !== null, fn ($q) => $q->where('sales.branch_id', $branchId));
     }
 
     /** Refunds made in a period. */
@@ -39,8 +42,11 @@ class FinancialService
     {
         return Refund::withoutGlobalScopes()
             ->where('refunds.business_id', $businessId)
+            // Money that was never counted as revenue is not subtracted from it.
+            ->whereExists(fn ($q) => $q->selectRaw('1')->from('sales AS counted')
+                ->whereColumn('counted.id', 'refunds.sale_id')->whereNotNull('counted.recognized_at'))
             ->whereBetween('refunds.created_at', [$period['start'], $period['end']])
-            ->when($branchId, fn ($q) => $q->where('refunds.branch_id', $branchId));
+            ->when($branchId !== null, fn ($q) => $q->where('refunds.branch_id', $branchId));
     }
 
     /** Approved expenses of a period. */
@@ -50,7 +56,7 @@ class FinancialService
             ->where('expenses.business_id', $businessId)
             ->where('expenses.status', 'approved')
             ->whereBetween('expenses.date', [$period['from'], $period['to']])
-            ->when($branchId, fn ($q) => $q->where('expenses.branch_id', $branchId));
+            ->when($branchId !== null, fn ($q) => $q->where('expenses.branch_id', $branchId));
     }
 
     /** Expense totals: approved expenses, and pending ones only for information. */
@@ -65,7 +71,7 @@ class FinancialService
                 ->where('business_id', $businessId)
                 ->where('status', 'pending')
                 ->whereBetween('date', [$period['from'], $period['to']])
-                ->when($branchId, fn ($q) => $q->where('branch_id', $branchId))
+                ->when($branchId !== null, fn ($q) => $q->where('branch_id', $branchId))
                 ->sum('amount'), 2),
             'byCategory' => Numbers::cast((clone $approved)
                 ->selectRaw('category AS name, SUM(amount) AS value')
@@ -117,7 +123,7 @@ class FinancialService
         // The order discount is shared between the lines in proportion to their value.
         $sold = $this->sales($businessId, $period, $branchId)
             ->join('sale_items', 'sale_items.sale_id', '=', 'sales.id')
-            ->selectRaw('sales.created_at AS at, sales.id AS sale_id, sale_items.product_id, sale_items.name, sale_items.sku,
+            ->selectRaw('sales.recognized_at AS at, sales.id AS sale_id, sale_items.product_id, sale_items.name, sale_items.sku,
                 sale_items.quantity AS qty,
                 CASE WHEN sales.subtotal > 0
                      THEN sale_items.line_total * (sales.subtotal - sales.discount) / sales.subtotal
@@ -165,7 +171,7 @@ class FinancialService
         $bucket = fn (string $column) => 'TO_CHAR('.BusinessTime::sql($column).", '{$format}')";
 
         $sales = $this->sales($businessId, $period, $branchId)
-            ->selectRaw($bucket('sales.created_at').' AS d, SUM(subtotal - discount) AS revenue, COUNT(*) AS orders')
+            ->selectRaw($bucket('sales.recognized_at').' AS d, SUM(subtotal - discount) AS revenue, COUNT(*) AS orders')
             ->groupBy('d')->toBase()->get()->keyBy('d');
 
         $refunds = $this->refunds($businessId, $period, $branchId)
@@ -197,6 +203,7 @@ class FinancialService
         $received = DB::table('payments')
             ->where('business_id', $businessId)
             ->where('payable_type', Sale::class)
+            ->where(fn ($q) => $q->whereIn('status', ['paid', 'refunded'])->orWhereNull('status'))
             ->whereIn('payable_id', $this->sales($businessId, $period, $branchId)->select('sales.id')->toBase())
             ->selectRaw('method, amount, 1 AS n');
 
@@ -209,18 +216,29 @@ class FinancialService
             ->map(fn ($row) => ['method' => $row->method, 'amount' => round((float) $row->amount, 2), 'count' => (int) $row->count]);
     }
 
+    /** What the rounding of riel cash added or removed, in USD. It is not revenue. */
+    public function cashRounding(int $businessId, array $period, ?int $branchId = null): float
+    {
+        $sum = fn ($query, string $table) => (float) $query
+            ->selectRaw("COALESCE(SUM({$table}.cash_rounding / NULLIF({$table}.exchange_rate, 0)), 0) AS v")->toBase()->value('v');
+
+        return round($sum($this->sales($businessId, $period, $branchId), 'sales')
+            - $sum($this->refunds($businessId, $period, $branchId), 'refunds'), 2);
+    }
+
     /** Orders and money spent per customer, with the same rules as the reports. */
-    public function customerTotals(int $businessId): QueryBuilder
+    public function customerTotals(int $businessId, ?int $branchId = null): QueryBuilder
     {
         $refunded = DB::table('refunds')->where('business_id', $businessId)
             ->selectRaw('sale_id, SUM(total) AS refunded')->groupBy('sale_id');
 
         return Sale::withoutGlobalScopes()->recognized()
             ->where('sales.business_id', $businessId)
+            ->when($branchId !== null, fn ($q) => $q->where('sales.branch_id', $branchId))
             ->whereNotNull('sales.customer_id')
             ->leftJoinSub($refunded, 'r', 'r.sale_id', '=', 'sales.id')
-            ->selectRaw('sales.customer_id, COUNT(*) AS orders_count,
-                SUM(sales.total - COALESCE(r.refunded, 0)) AS total_spent, MAX(sales.created_at) AS last_order_at')
+            ->selectRaw("sales.customer_id, COUNT(*) FILTER (WHERE sales.status <> 'cancelled') AS orders_count,
+                SUM(sales.total - COALESCE(r.refunded, 0)) AS total_spent, MAX(sales.recognized_at) AS last_order_at")
             ->groupBy('sales.customer_id')
             ->toBase();
     }

@@ -1,5 +1,20 @@
 <?php
 
+$pgsql = [
+    'driver' => 'pgsql',
+    'url' => env('DB_URL'),
+    'host' => env('DB_HOST', 'postgres'),
+    'port' => env('DB_PORT', '5432'),
+    'database' => env('DB_DATABASE', 'sbs'),
+    'username' => env('DB_USERNAME', 'sail'),
+    'password' => env('DB_PASSWORD', ''),
+    'charset' => 'utf8',
+    'prefix' => '',
+    'prefix_indexes' => true,
+    'search_path' => 'public',
+    'sslmode' => 'prefer',
+];
+
 return [
 
     'default' => env('DB_CONNECTION', 'pgsql'),
@@ -31,21 +46,13 @@ return [
             'engine' => null,
         ],
 
-        'pgsql' => [
-            'driver' => 'pgsql',
-            'url' => env('DB_URL'),
-            'host' => env('DB_HOST', 'postgres'),
-            'port' => env('DB_PORT', '5432'),
-            'database' => env('DB_DATABASE', 'sbs'),
-            'username' => env('DB_USERNAME', 'sail'),
-            'password' => env('DB_PASSWORD', ''),
-            'charset' => 'utf8',
-            'prefix' => '',
-            'prefix_indexes' => true,
-            'search_path' => 'public',
-            'sslmode' => 'prefer',
-        ],
+        'pgsql' => $pgsql,
+
+        // Only for /health/ready: it gives up after two seconds instead of waiting for a dead server.
+        'pgsql_health' => ['options' => [PDO::ATTR_TIMEOUT => 2]] + $pgsql,
     ],
+
+    'health' => 'pgsql_health',
 
     'migrations' => 'migrations',
 ];

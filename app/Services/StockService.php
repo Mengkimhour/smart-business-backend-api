@@ -18,7 +18,7 @@ class StockService
             ->select('product_id')
             ->selectRaw('COALESCE(SUM(quantity), 0) AS stock')
             ->where('business_id', $businessId)
-            ->when($branchId, fn ($q) => $q->where('branch_id', $branchId))
+            ->when($branchId !== null, fn ($q) => $q->where('branch_id', $branchId))
             ->groupBy('product_id');
     }
 
@@ -38,7 +38,7 @@ class StockService
             ->join('products', 'products.id', '=', 'inventory.product_id')
             ->where('inventory.business_id', $businessId)
             ->where('products.business_id', $businessId)
-            ->when($branchId, fn ($q) => $q->where('inventory.branch_id', $branchId));
+            ->when($branchId !== null, fn ($q) => $q->where('inventory.branch_id', $branchId));
 
         $totals = (clone $rows)->selectRaw('COALESCE(SUM(inventory.quantity * products.cost_price), 0) AS cost,
             COALESCE(SUM(inventory.quantity * products.selling_price), 0) AS retail,
