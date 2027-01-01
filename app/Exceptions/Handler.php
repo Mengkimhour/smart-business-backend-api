@@ -28,6 +28,8 @@ class Handler extends ExceptionHandler
             $e instanceof AuthenticationException => ApiResponse::error('Unauthenticated', 401),
             $e instanceof AuthorizationException => ApiResponse::error('You do not have permission to perform this action.', 403),
             $e instanceof ModelNotFoundException, $e instanceof NotFoundHttpException => ApiResponse::error('Resource not found.', 404),
+            // The browser itself opens these addresses, so the person must see a page and not JSON.
+            $e instanceof ThrottleRequestsException && ! $request->expectsJson() && $request->is('api/v1/auth/google/redirect', 'api/v1/auth/google/callback') => redirect(config('app.frontend_url').'/#/login?error=google_busy'),
             $e instanceof ThrottleRequestsException => ApiResponse::error('Too many requests. Please try again later.', 429),
             $e instanceof HttpExceptionInterface => ApiResponse::error($e->getMessage() ?: 'Request failed', $e->getStatusCode()),
             default => $this->renderServerError($e),

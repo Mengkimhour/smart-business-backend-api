@@ -14,7 +14,7 @@ class Brand extends Model
 
     protected $table = 'brands';
     protected $fillable = ['business_id', 'name', 'description', 'website', 'logo', 'status'];
-    protected $casts = [];
+    protected $casts = ['logo' => \App\Casts\StoredImage::class];
 
     public function products(): HasMany { return $this->hasMany(Product::class); }
 }

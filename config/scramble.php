@@ -1,4 +1,3 @@
-
 <?php
 
 use Dedoc\Scramble\Http\Middleware\RestrictedDocsAccess;
@@ -190,18 +189,4 @@ return [
     */
 
     'extensions' => [],
-
-    /*
-    |--------------------------------------------------------------------------
-    | API Authentication Security
-    |--------------------------------------------------------------------------
-    */
-
-    'afterOpenApiGenerated' => function (
-        Dedoc\Scramble\Support\Generator\OpenApi $openApi
-    ) {
-        $openApi->secure(
-            Dedoc\Scramble\Support\Generator\SecurityScheme::http('bearer')
-        );
-    },
 ];

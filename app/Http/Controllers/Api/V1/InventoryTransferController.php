@@ -7,6 +7,8 @@ use App\Http\Requests\InventoryTransferRequest;
 use App\Models\InventoryTransfer;
 use App\Services\InventoryTransferService;
 use App\Support\ApiResponse;
+use App\Support\BusinessTime;
+use App\Support\Search;
 use Illuminate\Http\Request;
 
 class InventoryTransferController extends Controller
@@ -50,7 +52,7 @@ class InventoryTransferController extends Controller
         $search = trim($filters['search'] ?? '');
 
         if ($search !== '') {
-            $query->where('reference', 'like', "%{$search}%");
+            Search::apply($query, ['reference', 'note'], $search);
         }
 
         foreach ([
@@ -65,21 +67,7 @@ class InventoryTransferController extends Controller
             }
         }
 
-        if (!empty($filters['from'])) {
-            $query->whereDate(
-                'transferred_at',
-                '>=',
-                $filters['from']
-            );
-        }
-
-        if (!empty($filters['to'])) {
-            $query->whereDate(
-                'transferred_at',
-                '<=',
-                $filters['to']
-            );
-        }
+        BusinessTime::whereDays($query, 'transferred_at', $filters['from'] ?? null, $filters['to'] ?? null);
 
         $sortBy = $filters['sort_by'] ?? 'created_at';
         $sortDirection = $filters['sort_dir'] ?? 'desc';

@@ -5,7 +5,8 @@ return [
     'env' => env('APP_ENV', 'production'),
     'debug' => (bool) env('APP_DEBUG', false),
     'url' => env('APP_URL', 'http://localhost'),
-    'timezone' => 'UTC',
+    'frontend_url' => rtrim((string) env('FRONTEND_URL', 'http://localhost:5173'), '/'),
+    'timezone' => 'UTC', // storage timezone; report days use config('sbs.timezone')
     'locale' => 'en',
     'fallback_locale' => 'en',
     'faker_locale' => 'en_US',

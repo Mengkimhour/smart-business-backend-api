@@ -4,10 +4,13 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Models\Business;
+use App\Rules\ImageValue;
+use App\Services\ActivityLogger;
 use App\Services\Bakong\BakongAccountVerificationService;
 use App\Services\CurrencyService;
 use App\Services\PreferenceService;
 use App\Support\ApiResponse;
+use App\Support\BusinessTime;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -17,17 +20,19 @@ class SettingsController extends Controller
 {
     /**
      * GET /settings/public
-     * Branding and currency only.
-     * Safe to expose before authentication.
+     * Name and logo for the sign-in page. When the server is used by more
+     * than one business, nobody knows yet which one signs in, so nothing is shown.
      */
     public function publicSettings()
     {
         $data = Cache::remember('settings:public', 300, function () {
-            $b = Business::query()->orderBy('id')->first();
+            $businesses = Business::query()->orderBy('id')->limit(2)->get();
 
-            if (!$b) {
-                return null;
+            if ($businesses->count() !== 1) {
+                return ['business_name' => null, 'business_subtitle' => null, 'business_logo' => null];
             }
+
+            $b = $businesses->first();
 
             return [
                 'business_name' => $b->name,
@@ -43,45 +48,37 @@ class SettingsController extends Controller
     }
 
     /**
+     * GET /settings/context
+     * What every page needs (name, logo, currency, rate, tax). Every signed-in
+     * user may read it, also without the settings permission.
+     */
+    public function context(Request $request, CurrencyService $currency)
+    {
+        $b = $request->user()->business;
+
+        return ApiResponse::success([
+            'business_name' => $b->name,
+            'business_subtitle' => $b->subtitle,
+            'business_logo' => $b->logo,
+            'business_phone' => $b->phone,
+            'business_address' => $b->address,
+            'base_currency' => CurrencyService::BASE,
+            'currency' => $b->currency,
+            'exchange_rate' => (float) $currency->currentRate($b),
+            'tax_rate' => (float) $b->tax_rate,
+            'low_stock_threshold' => $b->low_stock_threshold,
+            'receipt_footer' => $b->receipt_footer,
+            'timezone' => BusinessTime::zone(),
+        ]);
+    }
+
+    /**
      * GET /settings
      * Return settings for the authenticated user's business.
      */
     public function show(Request $request)
     {
-        $b = $request->user()->business;
-
-        $n = $b->notification_settings ?? [];
-
-        $data = [
-            'business_name' => $b->name,
-            'business_subtitle' => $b->subtitle,
-            'business_logo' => $b->logo,
-            'business_email' => $b->email,
-            'business_phone' => $b->phone,
-            'business_address' => $b->address,
-
-            'base_currency' => $b->base_currency,
-            'currency' => $b->currency,
-            'exchange_rate' => (float) $b->exchange_rate,
-            'tax_rate' => (float) $b->tax_rate,
-            'low_stock_threshold' => $b->low_stock_threshold,
-            'receipt_footer' => $b->receipt_footer,
-
-            // Business-specific Bakong merchant configuration.
-            'bakong_account_id' => $b->bakong_account_id,
-            'bakong_merchant_name' => $b->bakong_merchant_name,
-            'bakong_merchant_city' => $b->bakong_merchant_city,
-
-            // Bakong account verification.
-            'bakong_verification_status' => $b->bakong_verification_status,
-            'bakong_verified_at' => $b->bakong_verified_at?->toISOString(),
-
-            'notify_low_stock' => $n['notify_low_stock'] ?? true,
-            'notify_orders' => $n['notify_orders'] ?? true,
-            'notify_reports' => $n['notify_reports'] ?? false,
-        ];
-
-        return ApiResponse::success($data);
+        return ApiResponse::success($this->serialize($request->user()->business));
     }
 
     /**
@@ -103,8 +100,7 @@ class SettingsController extends Controller
             ],
             'business_logo' => [
                 'nullable',
-                'string',
-                'max:2000000',
+                new ImageValue(),
             ],
             'business_email' => [
                 'nullable',
@@ -128,7 +124,8 @@ class SettingsController extends Controller
             'exchange_rate' => [
                 'sometimes',
                 'numeric',
-                'gt:0',
+                'min:'.config('sbs.min_exchange_rate'),
+                'max:'.config('sbs.max_exchange_rate'),
             ],
             'tax_rate' => [
                 'sometimes',
@@ -204,6 +201,23 @@ class SettingsController extends Controller
 
         $b = $request->user()->business;
 
+        // Currency, rate and tax change the price of every sale. Sending the
+        // same value again is allowed, because the form sends all fields.
+        $current = [
+            'currency' => $b->currency,
+            'exchange_rate' => (float) $currency->currentRate($b),
+            'tax_rate' => (float) $b->tax_rate,
+        ];
+        $financial = array_filter(
+            array_intersect_key($data, $current),
+            fn ($value, $key) => $key === 'currency' ? $value !== $current[$key] : (float) $value !== $current[$key],
+            ARRAY_FILTER_USE_BOTH
+        );
+
+        if ($financial !== [] && ! $request->user()->hasPermission('settings.financial')) {
+            return ApiResponse::error('You do not have permission to change the currency, exchange rate or tax rate.', 403);
+        }
+
         $map = [
             'business_name' => 'name',
             'business_subtitle' => 'subtitle',
@@ -268,15 +282,18 @@ class SettingsController extends Controller
             $b->update($attrs);
         }
 
-        if (
-            isset($data['exchange_rate'])
-            && (float) $data['exchange_rate'] !== (float) $b->exchange_rate
-        ) {
+        if (isset($financial['exchange_rate'])) {
             $currency->setRate(
                 $b,
                 (float) $data['exchange_rate'],
                 $request->user()->id
             );
+        }
+
+        if ($financial !== []) {
+            ActivityLogger::record('settings.financial_changed', null, [
+                'before' => array_intersect_key($current, $financial), 'after' => $financial,
+            ], $b->id);
         }
 
         Cache::forget('settings:public');
@@ -360,9 +377,9 @@ class SettingsController extends Controller
             'business_phone' => $b->phone,
             'business_address' => $b->address,
 
-            'base_currency' => $b->base_currency,
+            'base_currency' => $b->base_currency ?: CurrencyService::BASE,
             'currency' => $b->currency,
-            'exchange_rate' => (float) $b->exchange_rate,
+            'exchange_rate' => (float) app(CurrencyService::class)->currentRate($b),
             'tax_rate' => (float) $b->tax_rate,
             'low_stock_threshold' => $b->low_stock_threshold,
             'receipt_footer' => $b->receipt_footer,

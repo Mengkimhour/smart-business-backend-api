@@ -2244,7 +2244,10 @@ class BakongPaymentConfirmationTest extends TestCase
             (float) $firstProductStockAfterCheckout
         );
 
-        $lastProduct->delete();
+        // Old data: before products with sales were protected, deleting a
+        // product left its sale items without a product.
+        $lastItem->update(['product_id' => null]);
+        $this->assertDatabaseHas('products', ['id' => $lastProduct->id]);
 
         $payment->update([
             'expired_at' => now()->subMinute(),

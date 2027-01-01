@@ -1,0 +1,69 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.2', '8.4']
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: sail
+          POSTGRES_PASSWORD: test-only
+          POSTGRES_DB: sbs_feature_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U sail -d sbs_feature_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+
+    # Real environment values win over phpunit.xml
+    env:
+      DB_CONNECTION: pgsql
+      DB_HOST: 127.0.0.1
+      DB_USERNAME: sail
+      DB_PASSWORD: test-only
+      PGPASSWORD: test-only
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: pdo_pgsql, mbstring, intl, gd, bcmath
+          coverage: none
+      - run: composer validate --no-check-publish
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Create the application key
+        run: echo "APP_KEY=base64:$(openssl rand -base64 32)" >> "$GITHUB_ENV"
+
+      - name: Migrations run, go back and run again on an empty database
+        env: { APP_ENV: local, DB_DATABASE: sbs_migrations, CACHE_DRIVER: array }
+        run: |
+          createdb -h 127.0.0.1 -U sail sbs_migrations
+          php artisan migrate --force
+          php artisan migrate:rollback --force
+          php artisan migrate --seed --force
+          php artisan config:cache && php artisan route:cache && php artisan optimize:clear
+
+      - name: Feature tests
+        run: vendor/bin/phpunit
+
+      - name: Concurrency tests
+        run: |
+          createdb -h 127.0.0.1 -U sail sbs_concurrency_isolated_test
+          vendor/bin/phpunit -c phpunit.concurrency.xml
+
+      - name: Known vulnerabilities (information only, see README "Known limits")
+        run: composer audit --locked || true

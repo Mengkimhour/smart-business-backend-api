@@ -111,7 +111,7 @@ class DemoDataSeeder extends Seeder
         foreach (['rent' => [500, 600], 'salaries' => [1000, 1400], 'utilities' => [60, 180], 'marketing' => [40, 220], 'transport' => [15, 80], 'supplies' => [10, 60]] as $cat => [$lo, $hi]) {
             for ($i = 0; $i < 3; $i++) Expense::create(['business_id' => $bid, 'branch_id' => $branch->id, 'user_id' => $cashiers->first()->id, 'reference' => 'EXP-'.str_pad((string) (3001 + Expense::withoutGlobalScopes()->count()), 5, '0', STR_PAD_LEFT), 'category' => $cat, 'amount' => mt_rand($lo * 100, $hi * 100) / 100, 'currency' => 'USD', 'exchange_rate' => 4047, 'payment_method' => 'bank_transfer', 'date' => now()->subDays($i * 20 + mt_rand(0, 9))->toDateString(), 'status' => 'approved']);
         }
-        InventoryMovement::create(['business_id' => $bid, 'branch_id' => $branch->id, 'product_id' => $products[2]->id, 'user_id' => $cashiers->first()->id, 'type' => 'adjustment', 'quantity' => 12, 'quantity_after' => 48, 'reason' => 'Stock recount', 'reference' => 'ADJ-100']);
+        InventoryMovement::create(['business_id' => $bid, 'branch_id' => $branch->id, 'product_id' => $products[2]->id, 'user_id' => $cashiers->first()->id, 'type' => 'adjustment', 'quantity' => 12, 'quantity_after' => 36, 'reason' => 'Stock recount', 'reference' => 'ADJ-100']);
 
         $purchaseSeq = 1;
         $admin = User::where('business_id', $bid)->where('email', 'dara@sbs.com')->first();
@@ -137,6 +137,7 @@ class DemoDataSeeder extends Seeder
                 'currency' => 'USD',
                 'exchange_rate' => 4047,
                 'status' => $status,
+                'amount_paid' => $status === 'received' ? $total : 0,
                 'payment_status' => $status === 'received' ? 'paid' : ($status === 'ordered' ? 'unpaid' : 'refunded'),
                 'expected_at' => $createdAt->addDays(7)->toDateString(),
                 'received_at' => $status === 'received' ? $createdAt->addDays(3)->toDateTimeString() : null,

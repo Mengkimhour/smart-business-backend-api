@@ -36,6 +36,7 @@ class Business extends Model
         'exchange_rate' => 'decimal:6',
         'tax_rate' => 'decimal:2',
         'notification_settings' => 'array',
+        'logo' => \App\Casts\StoredImage::class,
         'bakong_verified_at' => 'datetime',
         'bakong_account_revision' => 'integer',
     ];

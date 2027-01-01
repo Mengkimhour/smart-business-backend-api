@@ -5,6 +5,7 @@ namespace App\Providers;
 use App\Contracts\BakongAccountVerifier;
 use App\Contracts\BakongGateway;
 use App\Services\Bakong\MockBakongAccountVerifier;
+use App\Services\Bakong\BakongPaymentService;
 use App\Services\Bakong\MockBakongGateway;
 use App\Services\Bakong\RealBakongGateway;
 use Illuminate\Support\ServiceProvider;
@@ -27,7 +28,13 @@ class BakongServiceProvider extends ServiceProvider
                 return $app->make(MockBakongGateway::class);
             }
 
-            if ($driver === 'sit' && $app->environment('local')) {
+            // Bakong test system. No real money.
+            if ($driver === 'sit' && $app->environment('local', 'staging')) {
+                return $app->make(RealBakongGateway::class);
+            }
+
+            // Real money: needs APP_ENV=production and BAKONG_PRODUCTION_ENABLED=true.
+            if (BakongPaymentService::productionIsEnabled()) {
                 return $app->make(RealBakongGateway::class);
             }
 

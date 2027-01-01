@@ -14,6 +14,7 @@ use RuntimeException;
 class RealBakongGateway implements BakongGateway
 {
     private const SIT_BASE_URL = 'https://sit-api-bakong.nbc.gov.kh';
+    private const PRODUCTION_BASE_URL = 'https://api-bakong.nbc.gov.kh';
 
     public function createKhqr(
         string $amount,
@@ -21,7 +22,7 @@ class RealBakongGateway implements BakongGateway
         string $reference,
         Business $business,
     ): array {
-        $this->assertSitConfiguration();
+        $this->assertConfiguration();
 
         $currencyId = match ($currency) {
             'KHR' => KHQRData::CURRENCY_KHR,
@@ -100,7 +101,7 @@ class RealBakongGateway implements BakongGateway
             ->withToken($token)
             ->connectTimeout(3)
             ->timeout(8)
-            ->post($this->sitBaseUrl().'/v1/check_transaction_by_md5', [
+            ->post($this->baseUrl().'/v1/check_transaction_by_md5', [
                 'md5' => strtolower($qrMd5),
             ]);
 
@@ -165,10 +166,10 @@ class RealBakongGateway implements BakongGateway
         ];
     }
 
-    private function assertSitConfiguration(): void
+    private function assertConfiguration(): void
     {
         $this->token();
-        $this->sitBaseUrl();
+        $this->baseUrl();
     }
 
     private function token(): string
@@ -176,29 +177,37 @@ class RealBakongGateway implements BakongGateway
         $token = config('services.bakong.token');
 
         if (! is_string($token) || trim($token) === '') {
-            throw new RuntimeException('Bakong SIT credentials are not configured.');
+            throw new RuntimeException('Bakong credentials are not configured.');
         }
 
         return $token;
     }
 
-    private function sitBaseUrl(): string
+    /**
+     * Only the two official hosts are allowed. The production host is used
+     * only when the production driver was switched on in production.
+     */
+    private function baseUrl(): string
     {
+        $expected = BakongPaymentService::productionIsEnabled()
+            ? self::PRODUCTION_BASE_URL
+            : self::SIT_BASE_URL;
+
         $configuredUrl = rtrim((string) config('services.bakong.base_url'), '/');
         $parts = parse_url($configuredUrl);
 
         if (! is_array($parts)
             || strtolower($parts['scheme'] ?? '') !== 'https'
-            || strtolower($parts['host'] ?? '') !== 'sit-api-bakong.nbc.gov.kh'
+            || strtolower($parts['host'] ?? '') !== parse_url($expected, PHP_URL_HOST)
             || isset($parts['user'])
             || isset($parts['pass'])
             || isset($parts['query'])
             || isset($parts['fragment'])
             || isset($parts['path'])
             || (isset($parts['port']) && $parts['port'] !== 443)) {
-            throw new RuntimeException('Bakong gateway is restricted to the SIT API host.');
+            throw new RuntimeException("Bakong gateway is restricted to the API host {$expected}.");
         }
 
-        return self::SIT_BASE_URL;
+        return $expected;
     }
 }

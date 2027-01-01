@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Models\Brand;
+use App\Models\Business;
 use App\Models\Category;
 use App\Models\Inventory;
 use App\Models\Product;
@@ -13,8 +14,15 @@ class Add100ProductsSeeder extends Seeder
 {
     public function run(): void
     {
-        $businessId = 1;
-        $branchId = 1;
+        $business = Business::query()->orderBy('id')->first();
+        $branchId = $business?->branches()->orderBy('id')->value('id');
+
+        // Run only once: the last demo product already exists on the second run.
+        if (! $branchId || Product::withoutGlobalScopes()->where('business_id', $business->id)->where('name', 'Pet Treats 200g')->exists()) {
+            return;
+        }
+
+        $businessId = $business->id;
 
         $categories = Category::where('business_id', $businessId)->pluck('id', 'name');
         $suppliers = Supplier::where('business_id', $businessId)->pluck('id', 'name');

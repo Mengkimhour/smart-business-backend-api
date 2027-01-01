@@ -66,6 +66,9 @@ class GoogleOAuthSecurityTest extends TestCase
                 'id' => 'google-sub-1',
                 'email' => 'user@example.com',
                 'email_verified' => true,
+                // These accounts are Google Workspace accounts. Google does not run the mailbox of other
+                // addresses, so those are not connected by email (see GoogleLinkingTest).
+                'hd' => 'example.com',
                 'name' => 'Google User',
             ], $attributes));
             $fake->user['verified_email'] = $fake->user['email_verified'] ?? null;

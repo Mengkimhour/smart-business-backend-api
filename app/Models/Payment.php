@@ -41,6 +41,8 @@ class Payment extends Model
         'reviewed_at',
         'reviewed_by',
         'review_notes',
+        'last_checked_at',
+        'final_checked_at',
     ];
 
     protected $casts = [
@@ -52,6 +54,8 @@ class Payment extends Model
         'paid_at' => 'datetime',
         'expired_at' => 'datetime',
         'reviewed_at' => 'datetime',
+        'last_checked_at' => 'datetime',
+        'final_checked_at' => 'datetime',
     ];
 
     public function payable(): MorphTo

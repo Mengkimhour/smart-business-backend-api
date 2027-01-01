@@ -14,7 +14,7 @@ class Product extends Model
 
     protected $table = 'products';
     protected $fillable = ['business_id', 'category_id', 'brand_id', 'supplier_id', 'name', 'sku', 'barcode', 'unit', 'cost_price', 'selling_price', 'wholesale_price', 'reorder_level', 'description', 'image', 'status'];
-    protected $casts = ['cost_price' => 'decimal:2', 'selling_price' => 'decimal:2', 'wholesale_price' => 'decimal:2', 'reorder_level' => 'decimal:3'];
+    protected $casts = ['cost_price' => 'decimal:2', 'selling_price' => 'decimal:2', 'wholesale_price' => 'decimal:2', 'reorder_level' => 'float', 'image' => \App\Casts\StoredImage::class];
 
     public function category(): BelongsTo { return $this->belongsTo(Category::class); }
     public function brand(): BelongsTo { return $this->belongsTo(Brand::class); }

@@ -6,6 +6,7 @@ use App\Models\Business;
 use App\Models\Role;
 use App\Models\User;
 use Laravel\Sanctum\Sanctum;
+use App\Models\Permission;
 use Tests\TestCase;
 
 class SettingsBakongTest extends TestCase
@@ -138,6 +139,10 @@ class SettingsBakongTest extends TestCase
 
     public function test_restricted_user_can_still_update_ordinary_settings(): void
     {
+        // Staff roles do not have settings.update by default any more (ISSUE-018).
+        // A business can still give it to a role, without the Bakong permission.
+        $user = User::where('email', 'sreyneang@sbs.com')->firstOrFail();
+        $user->role->permissions()->attach(Permission::where('name', 'settings.update')->value('id'));
         $user = $this->actingAsRole('sreyneang@sbs.com');
 
         $this->putJson('/api/v1/settings', [

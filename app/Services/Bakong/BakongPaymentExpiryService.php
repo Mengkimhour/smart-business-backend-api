@@ -7,6 +7,8 @@ use App\Models\Business;
 use App\Models\Payment;
 use App\Models\Sale;
 use App\Services\InventoryService;
+use App\Services\NotificationService;
+use App\Services\ReportCache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -19,6 +21,7 @@ class BakongPaymentExpiryService
         private BakongGateway $bakong
     ) {}
 
+    /** Scheduled every minute: close or complete QR payments whose time is over. */
     public function expirePending(): int
     {
         $paymentIds = Payment::withoutGlobalScopes()
@@ -29,128 +32,13 @@ class BakongPaymentExpiryService
             ->whereNotNull('qr_md5')
             ->whereNotNull('expired_at')
             ->where('expired_at', '<=', now())
+            ->orderBy('id')
             ->pluck('id');
 
         $expiredCount = 0;
 
         foreach ($paymentIds as $paymentId) {
-            try {
-                $paymentCandidate = Payment::withoutGlobalScopes()
-                    ->whereKey($paymentId)
-                    ->first();
-
-                if (! $paymentCandidate
-                    || $paymentCandidate->payable_type !== Sale::class
-                    || ! is_string($paymentCandidate->qr_data)
-                    || $paymentCandidate->qr_data === ''
-                    || ! is_string($paymentCandidate->qr_md5)
-                    || preg_match('/\A[a-fA-F0-9]{32}\z/', $paymentCandidate->qr_md5) !== 1
-                    || ! hash_equals(
-                        md5($paymentCandidate->qr_data),
-                        strtolower($paymentCandidate->qr_md5)
-                    )) {
-                    continue;
-                }
-
-                $saleCandidate = Sale::withoutGlobalScopes()
-                    ->where('business_id', $paymentCandidate->business_id)
-                    ->whereKey($paymentCandidate->payable_id)
-                    ->first();
-
-                if (! $saleCandidate) {
-                    continue;
-                }
-
-                $verification = $this->bakong->checkPayment($paymentCandidate->qr_md5);
-                $verificationState = $this->verificationState($verification);
-
-                if ($verificationState === 'uncertain') {
-                    continue;
-                }
-
-                $outcome = DB::transaction(function () use (
-                    $paymentCandidate,
-                    $verification,
-                    $verificationState
-                ) {
-                    $sale = Sale::withoutGlobalScopes()
-                        ->where('business_id', $paymentCandidate->business_id)
-                        ->whereKey($paymentCandidate->payable_id)
-                        ->lockForUpdate()
-                        ->first();
-
-                    if (! $sale) {
-                        return null;
-                    }
-
-                    $payment = Payment::withoutGlobalScopes()
-                        ->whereKey($paymentCandidate->id)
-                        ->lockForUpdate()
-                        ->first();
-
-                    if (! $payment
-                        || $payment->status !== 'pending'
-                        || $payment->method !== 'qr'
-                        || $payment->payable_type !== Sale::class
-                        || (int) $payment->payable_id !== (int) $sale->id
-                        || (int) $payment->business_id !== (int) $sale->business_id
-                        || (int) $sale->business_id !== (int) $paymentCandidate->business_id
-                        || $sale->status !== 'pending'
-                        || $payment->qr_data !== $paymentCandidate->qr_data
-                        || $payment->qr_md5 !== $paymentCandidate->qr_md5
-                        || $payment->expired_at === null
-                        || $payment->expired_at->isFuture()) {
-                        return null;
-                    }
-
-                    if ($verificationState === 'paid') {
-                        $business = Business::query()->find($sale->business_id);
-
-                        if (! $business || ! $this->matchesExpectedPayment(
-                            $verification,
-                            $payment,
-                            $sale,
-                            $business
-                        )) {
-                            return null;
-                        }
-
-                        $transactionHash = $verification['transaction_hash'];
-                        $payment->update([
-                            'status' => 'paid',
-                            'paid_at' => now(),
-                            'reference' => $transactionHash,
-                            'transaction_hash' => $transactionHash,
-                        ]);
-                        $sale->update([
-                            'status' => 'completed',
-                            'payment_status' => 'paid',
-                        ]);
-
-                        return 'paid';
-                    }
-
-                    if ($verificationState === 'not_found') {
-                        return $this->expireLocked(
-                            $payment,
-                            $sale,
-                            $payment->user_id
-                        ) ? 'expired' : null;
-                    }
-
-                    return null;
-                });
-            } catch (Throwable $exception) {
-                Log::error('Failed to expire pending Bakong payment.', [
-                    'payment_id' => $paymentId,
-                    'exception_class' => get_class($exception),
-                    'exception_message' => $exception->getMessage(),
-                ]);
-
-                continue;
-            }
-
-            if ($outcome === 'expired') {
+            if ($this->reconcile($paymentId) === 'expired') {
                 $expiredCount++;
             }
         }
@@ -158,7 +46,232 @@ class BakongPaymentExpiryService
         return $expiredCount;
     }
 
-    private function verificationState(array $verification): string
+    /**
+     * Ask the bank about one pending QR payment and save the answer.
+     *
+     * paid         the bank confirmed the exact amount, currency and account
+     * pending      not paid yet, the QR code is still valid
+     * expired      not paid in time: the order is cancelled and stock is returned
+     * needs_review no clear answer after the time limit: a manager must decide
+     * uncertain    no clear answer yet: try again later
+     * skipped      nothing to do (already handled, or changed by another request)
+     */
+    public function reconcile(int $paymentId): string
+    {
+        $candidate = Payment::withoutGlobalScopes()->whereKey($paymentId)->first();
+
+        if (! $candidate
+            || $candidate->status !== 'pending'
+            || $candidate->method !== 'qr'
+            || $candidate->payable_type !== Sale::class) {
+            return 'skipped';
+        }
+
+        try {
+            $outcome = $this->askBankAndSave($candidate);
+        } catch (Throwable $exception) {
+            Log::error('Failed to expire pending Bakong payment.', [
+                'payment_id' => $paymentId,
+                'exception_class' => get_class($exception),
+                'exception_message' => $exception->getMessage(),
+            ]);
+
+            $outcome = 'uncertain';
+        }
+
+        if ($outcome === 'uncertain' && $this->reviewIsDue($candidate)) {
+            $outcome = $this->moveToReview($candidate);
+        }
+
+        if (in_array($outcome, ['paid', 'expired', 'needs_review'], true)) {
+            ReportCache::forget((int) $candidate->business_id);
+        }
+
+        return $outcome;
+    }
+
+    private function askBankAndSave(Payment $paymentCandidate): string
+    {
+        if (! is_string($paymentCandidate->qr_data)
+            || $paymentCandidate->qr_data === ''
+            || ! is_string($paymentCandidate->qr_md5)
+            || preg_match('/\A[a-fA-F0-9]{32}\z/', $paymentCandidate->qr_md5) !== 1
+            || ! hash_equals(
+                md5($paymentCandidate->qr_data),
+                strtolower($paymentCandidate->qr_md5)
+            )) {
+            return 'uncertain';
+        }
+
+        $saleExists = Sale::withoutGlobalScopes()
+            ->where('business_id', $paymentCandidate->business_id)
+            ->whereKey($paymentCandidate->payable_id)
+            ->exists();
+
+        if (! $saleExists) {
+            return 'uncertain';
+        }
+
+        // The bank is asked outside the transaction, so no row stays locked
+        // while waiting for the network.
+        $verification = $this->bakong->checkPayment($paymentCandidate->qr_md5);
+        $verificationState = $this->verificationState($verification, $paymentCandidate);
+
+        if ($verificationState === 'uncertain') {
+            return 'uncertain';
+        }
+
+        return DB::transaction(function () use (
+            $paymentCandidate,
+            $verification,
+            $verificationState
+        ) {
+            $sale = Sale::withoutGlobalScopes()
+                ->where('business_id', $paymentCandidate->business_id)
+                ->whereKey($paymentCandidate->payable_id)
+                ->lockForUpdate()
+                ->first();
+
+            if (! $sale) {
+                return 'uncertain';
+            }
+
+            $payment = Payment::withoutGlobalScopes()
+                ->whereKey($paymentCandidate->id)
+                ->lockForUpdate()
+                ->first();
+
+            if (! $payment
+                || $payment->status !== 'pending'
+                || $payment->method !== 'qr'
+                || $payment->payable_type !== Sale::class
+                || (int) $payment->payable_id !== (int) $sale->id
+                || (int) $payment->business_id !== (int) $sale->business_id
+                || $sale->status !== 'pending'
+                || $payment->qr_data !== $paymentCandidate->qr_data
+                || $payment->qr_md5 !== $paymentCandidate->qr_md5) {
+                return 'skipped';
+            }
+
+            if ($verificationState === 'paid') {
+                $business = Business::query()->find($sale->business_id);
+
+                if (! $business || ! $this->matchesExpectedPayment(
+                    $verification,
+                    $payment,
+                    $sale,
+                    $business
+                )) {
+                    return 'uncertain';
+                }
+
+                $transactionHash = $verification['transaction_hash'];
+                $payment->update([
+                    'status' => 'paid',
+                    'paid_at' => now(),
+                    'reference' => $transactionHash,
+                    'transaction_hash' => $transactionHash,
+                    'last_checked_at' => now(),
+                ]);
+                $sale->update([
+                    'status' => 'completed',
+                    'payment_status' => 'paid',
+                ]);
+
+                return 'paid';
+            }
+
+            // Not paid. The order stays open while the QR code is still valid.
+            if ($payment->expired_at === null || $payment->expired_at->isFuture()) {
+                $payment->update(['last_checked_at' => now()]);
+
+                return 'pending';
+            }
+
+            return $this->expireLocked($payment, $sale, $payment->user_id) ? 'expired' : 'skipped';
+        });
+    }
+
+    private function reviewIsDue(Payment $payment): bool
+    {
+        return $payment->expired_at !== null
+            && $payment->expired_at->copy()
+                ->addMinutes((int) config('services.bakong.review_after_minutes', 30))
+                ->isPast();
+    }
+
+    /** The stock stays reserved until a manager approves or rejects the payment. */
+    private function moveToReview(Payment $payment): string
+    {
+        $reason = 'The bank gave no clear answer about this payment. Check the bank account, then approve or reject it.';
+
+        $updated = Payment::withoutGlobalScopes()
+            ->whereKey($payment->id)
+            ->where('status', 'pending')
+            ->update(['status' => 'needs_review', 'review_notes' => $reason, 'updated_at' => now()]);
+
+        $sale = $updated
+            ? Sale::withoutGlobalScopes()->whereKey($payment->payable_id)->first()
+            : null;
+
+        if ($sale) {
+            app(NotificationService::class)->paymentNeedsReview($sale, $reason);
+        }
+
+        return $updated ? 'needs_review' : 'skipped';
+    }
+
+    /**
+     * One last check, some minutes after a QR order was cancelled or expired.
+     * A customer can pay in the last second, when the order is already closed.
+     */
+    public function recheckClosed(): int
+    {
+        $payments = Payment::withoutGlobalScopes()
+            ->where('method', 'qr')
+            ->whereIn('status', ['expired', 'cancelled'])
+            ->where('payable_type', Sale::class)
+            ->whereNull('final_checked_at')
+            ->whereNotNull('qr_md5')
+            ->whereBetween('expired_at', [now()->subDays(2), now()->subMinutes(10)])
+            ->orderBy('expired_at')
+            ->limit(20)
+            ->get();
+
+        $found = 0;
+
+        foreach ($payments as $payment) {
+            try {
+                $state = $this->verificationState($this->bakong->checkPayment($payment->qr_md5), $payment);
+            } catch (Throwable) {
+                continue; // Try again in the next run.
+            }
+
+            if ($state === 'uncertain') {
+                continue;
+            }
+
+            if ($state === 'not_found') {
+                $payment->update(['final_checked_at' => now()]);
+
+                continue;
+            }
+
+            $reason = 'The customer paid after the order was closed. Return the money, then reject this payment.';
+            $payment->update(['status' => 'needs_review', 'review_notes' => $reason, 'final_checked_at' => now()]);
+            $sale = Sale::withoutGlobalScopes()->whereKey($payment->payable_id)->first();
+
+            if ($sale) {
+                app(NotificationService::class)->paymentNeedsReview($sale, $reason);
+            }
+
+            $found++;
+        }
+
+        return $found;
+    }
+
+    private function verificationState(array $verification, Payment $payment): string
     {
         if (($verification['status'] ?? null) === 'paid_candidate') {
             return 'paid';
@@ -168,7 +281,9 @@ class BakongPaymentExpiryService
             return 'not_found';
         }
 
+        // The mock gateway may only decide about QR codes that it created itself.
         if ($this->bakong instanceof MockBakongGateway
+            && str_starts_with((string) $payment->qr_data, 'MOCK-KHQR:')
             && ($verification['status'] ?? null) === 'pending') {
             return 'not_found';
         }

@@ -1,29 +1,22 @@
-﻿# Bakong Integration Requirements
+# What is needed from Bakong
 
-## Official documentation references
-- UNVERIFIED in this repository: no official Bakong Open API documentation was fetched during this audit. All API details below are taken from the existing RealBakongGateway implementation and must be validated against official docs before activation.
+These points could not be checked without an account at the National Bank of Cambodia. The code follows the public behaviour of the API and the `fidele007/bakong-khqr-php` package.
 
-## Supported features (as implemented in repo)
-- Mock QR generation (MockBakongGateway) — IMPLEMENTED, MOCK ONLY.
-- Dynamic individual KHQR generation via KHQR package (RealBakongGateway) — PREPARED, DISABLED by default.
-- Transaction check by MD5 at SIT endpoint — PREPARED, DISABLED.
+## To request
 
-## Unsupported / unverified
-- Static QR automatic verification: UNSUPPORTED.
-- Production endpoint: not configured.
-- Webhook/polling contracts: UNVERIFIED.
-- Rate limits, token expiry, sandbox availability: UNVERIFIED.
-- Whether ordinary Bakong account grants API access: UNVERIFIED (requires provider authorization).
+- A token for the Bakong Open API (test system and production), and how to renew it. The token has an end date.
+- A merchant account: account ID, merchant name, merchant city.
+- Confirmation that this type of account may use the API.
 
-## Additional provider authorization required
-- SIT/production credentials (token) configured via environment.
-- Business merchant settings: bakong_account_id, bakong_merchant_name, bakong_merchant_city.
-- Only SIT host allowed by RealBakongGateway::sitBaseUrl().
-- `RealBakongGateway::checkPayment()` is called by `BakongPaymentExpiryService` when SIT mode is active; mock remains the default. The real provider API path has not been successfully verified against an authorized provider environment; tests use mocks/fakes.
-- `RealBakongGateway` uses a hardcoded SIT host; configured-host validation does not imply arbitrary or production host support. Production integration is not ready.
+## To confirm
 
-## Unverified assumptions to validate
-- /v1/check_transaction_by_md5 request/response contract.
-- MD5 vs full transaction hash verification.
-- Amount/currency returned fields (amount, currency, toAccountId, hash).
-- Error codes for not-found vs uncertain.
+- `POST /v1/check_transaction_by_md5`: the answer for "paid", "not found" and "temporary problem", and the field names `hash`, `amount`, `currency`, `toAccountId`.
+- How long after a payment the transaction can be found.
+- How many requests per minute are allowed. The POS asks every few seconds for each open code.
+- From which countries or IP addresses the production API can be reached.
+
+## Not supported
+
+- One fixed QR code for the whole shop. The system cannot know which order such a payment belongs to.
+- Messages from the bank to this server (webhooks). The server asks the bank instead.
+- Automatic refunds. A refund of a QR payment stays `pending` until somebody sends the money and enters the bank reference.
