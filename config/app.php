@@ -48,7 +48,6 @@ return [
         // Application Service Providers
         App\Providers\RouteServiceProvider::class,
         App\Providers\AuthServiceProvider::class,
-        App\Providers\BakongServiceProvider::class,
     ],
     'aliases' => [],
 ];

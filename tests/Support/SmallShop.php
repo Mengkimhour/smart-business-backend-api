@@ -93,6 +93,26 @@ trait SmallShop
         return Sale::findOrFail($this->checkout($items, $extra)->assertCreated()->json('data.id'));
     }
 
+    /**
+     * An order as the old version saved it when the customer paid with Bakong
+     * KHQR. The application cannot create such an order any more.
+     * $status is the status of the payment.
+     */
+    protected function oldQrSale(array $items, string $status = 'pending', array $extra = []): Sale
+    {
+        $sale = $this->sell($items, $extra);
+        $paid = $status === 'paid';
+        $sale->update($paid ? [] : ['status' => 'pending', 'payment_status' => 'unpaid']);
+        $code = 'OLD-QR-'.$sale->number;
+        $sale->payments()->sole()->forceFill([
+            'method' => 'qr', 'status' => $status, 'received' => null, 'change_given' => 0,
+            'paid_at' => $paid ? now() : null, 'qr_data' => $code, 'qr_md5' => md5($code), 'qr_reference' => "REF-{$sale->number}",
+            'transaction_hash' => $paid ? hash('sha256', $code) : null, 'expired_at' => now()->addMinutes(5),
+        ])->save();
+
+        return $sale->fresh();
+    }
+
     protected function stock(Product $product, ?Branch $branch = null): float
     {
         return (float) Inventory::withoutGlobalScopes()->where('product_id', $product->id)

@@ -44,12 +44,6 @@ class NotificationService
         }
     }
 
-    /** Always sent, because money is involved. */
-    public function paymentNeedsReview(Sale $sale, string $reason): void
-    {
-        $this->create($sale->business_id, 'danger', "Check QR payment of {$sale->number}", $reason, '/orders?payment_review=1');
-    }
-
     public function enabled(int $businessId, string $setting, bool $default): bool
     {
         $settings = Business::query()->whereKey($businessId)->value('notification_settings') ?? [];

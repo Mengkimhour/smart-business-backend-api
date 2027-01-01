@@ -9,7 +9,6 @@ use App\Models\Product;
 use App\Models\Sale;
 use App\Models\SaleItem;
 use App\Models\User;
-use App\Services\Bakong\BakongPaymentService;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -23,15 +22,6 @@ class SaleService
         private DocumentNumberService $numbers,
         private NotificationService $notifications
     ) {}
-
-    /**
-     * The Bakong classes are loaded only when a QR payment needs them. A wrong
-     * Bakong setting must never stop cash, card or bank transfer sales.
-     */
-    private function bakong(): BakongPaymentService
-    {
-        return app(BakongPaymentService::class);
-    }
 
     /**
      * Create a sale and deduct inventory.
@@ -66,10 +56,6 @@ class SaleService
             if ($existing) {
                 return $this->replay($existing, $fingerprint, $data);
             }
-        }
-
-        if ($data['payment_method'] === 'qr') {
-            $this->bakong()->assertAvailable($business);
         }
 
         $payCurrency = $this->currency->normalize(
@@ -218,54 +204,31 @@ class SaleService
             );
 
             $paymentMethod = $data['payment_method'];
-            $isQrPayment = $paymentMethod === 'qr';
 
             $decimals = $this->currency->decimals($payCurrency);
 
             // "received" is always in the payment currency. Only cash can be
-            // more than the total. Card and bank transfer are the exact amount,
-            // and a QR payment is not received yet.
-            $received = match ($paymentMethod) {
-                'qr' => null,
-                'cash' => $data['received'] ?? $totalInCurrency,
-                default => $totalInCurrency,
-            };
+            // more than the total. Card and bank transfer are the exact amount.
+            $received = $this->currency->round(
+                (string) ($paymentMethod === 'cash' ? $data['received'] ?? $totalInCurrency : $totalInCurrency),
+                $decimals
+            );
 
-            if ($received !== null) {
-                $received = $this->currency->round((string) $received, $decimals);
-
-                if (
-                    bccomp(
-                        $received,
-                        (string) $totalInCurrency,
-                        $decimals
-                    ) < 0
-                ) {
-                    throw ValidationException::withMessages([
-                        'received' => [
-                            'Amount received is less than the total.'
-                        ]
-                    ]);
-                }
+            if (bccomp($received, (string) $totalInCurrency, $decimals) < 0) {
+                throw ValidationException::withMessages([
+                    'received' => [
+                        'Amount received is less than the total.'
+                    ]
+                ]);
             }
 
-            $change = $received !== null
-                ? bcsub(
-                    $received,
-                    (string) $totalInCurrency,
-                    $decimals
-                )
-                : '0';
+            $change = bcsub($received, (string) $totalInCurrency, $decimals);
 
             $customerId = !empty($data['customer_id'])
                 ? Customer::whereKey($data['customer_id'])->value('id')
                 : null;
 
             $number = $this->numbers->next($business->id, 'sale');
-
-            // QR sales remain pending until payment verification.
-            $saleStatus = $isQrPayment ? 'pending' : 'completed';
-            $salePaymentStatus = $isQrPayment ? 'unpaid' : 'paid';
 
             // Create sale.
             $sale = Sale::create([
@@ -288,8 +251,8 @@ class SaleService
                 'exchange_rate' => $rate,
                 'total_in_currency' => $totalInCurrency,
 
-                'status' => $saleStatus,
-                'payment_status' => $salePaymentStatus,
+                'status' => 'completed',
+                'payment_status' => 'paid',
 
                 'idempotency_key' => $data['idempotency_key'] ?? null,
                 'idempotency_fingerprint' => $fingerprint,
@@ -321,20 +284,6 @@ class SaleService
                 );
             }
 
-            $qr = null;
-
-            if ($isQrPayment) {
-                $qr = $this->bakong()->createKhqr(
-                    (string) $totalInCurrency,
-                    $payCurrency,
-                    $number,
-                    $business
-                );
-            }
-
-            // Use the MD5 returned by the KHQR gateway.
-            $qrMd5 = $qr['md5'] ?? null;
-
             // Create payment linked to this sale.
             $sale->payments()->create([
                 'business_id' => $business->id,
@@ -348,14 +297,8 @@ class SaleService
                 'currency' => $payCurrency,
                 'exchange_rate' => $rate,
 
-                'status' => $isQrPayment ? 'pending' : 'paid',
-
-                'qr_data' => $qr['qr_data'] ?? null,
-                'qr_reference' => $qr['qr_reference'] ?? null,
-                'qr_md5' => $qrMd5,
-                'expired_at' => $qr['expires_at'] ?? null,
-
-                'paid_at' => $isQrPayment ? null : now(),
+                'status' => 'paid',
+                'paid_at' => now(),
             ]);
 
             return $sale->load(
@@ -370,10 +313,8 @@ class SaleService
         try {
             $sale = DB::transaction($checkout);
 
-            if ($sale->status === 'completed') {
-                // The sale is saved. A notification problem must not look like a failed sale.
-                rescue(fn () => $this->notifications->newOrder($sale));
-            }
+            // The sale is saved. A notification problem must not look like a failed sale.
+            rescue(fn () => $this->notifications->newOrder($sale));
 
             return $sale;
         } catch (QueryException $exception) {
@@ -485,8 +426,8 @@ class SaleService
                 abort(422, "An order that is {$sale->status} cannot be changed to {$status}.");
             }
 
-            if ($status === 'completed' && $sale->payments()->where('method', 'qr')->exists()) {
-                abort(422, 'QR payment must be verified before completing this sale.');
+            if ($status === 'completed' && $this->hasOldQrPayment($sale)) {
+                abort(422, 'Approve the old QR payment of this order to complete it.');
             }
 
             $sale->update(['status' => $status]);
@@ -497,7 +438,7 @@ class SaleService
 
     /**
      * Record that an unpaid order was paid by cash, card or bank transfer.
-     * QR orders are not included: their payment must be verified by the bank.
+     * Old QR orders are not included: their payment has its own review.
      */
     public function markPaid(Sale $sale, User $user, string $method, ?string $reference): Sale
     {
@@ -512,8 +453,8 @@ class SaleService
                 abort(422, 'This order is already paid.');
             }
 
-            if ($sale->payments()->where('method', 'qr')->exists()) {
-                abort(422, 'A QR payment must be verified by the bank or reviewed on the payment.');
+            if ($this->hasOldQrPayment($sale)) {
+                abort(422, 'Approve or reject the old QR payment of this order.');
             }
 
             $sale->payments()->create([
@@ -535,6 +476,12 @@ class SaleService
 
             return $sale;
         });
+    }
+
+    /** Payments from the time when the shop used Bakong KHQR. */
+    private function hasOldQrPayment(Sale $sale): bool
+    {
+        return $sale->payments()->where('method', UnresolvedPaymentService::HISTORICAL_METHOD)->exists();
     }
 
     /**
@@ -567,15 +514,13 @@ class SaleService
      *
      * Locking the sale row prevents concurrent cancellation requests
      * from restoring the same inventory more than once.
+     *
+     * An order with an undecided old QR payment is not cancelled, because the
+     * customer may have paid. $paymentDecided is true when a manager rejects it.
      */
-    public function cancel(Sale $sale, User $user, bool $askBank = true): Sale
+    public function cancel(Sale $sale, User $user, bool $paymentDecided = false): Sale
     {
-        // Ask the bank first: the customer may have paid a second ago.
-        if ($askBank) {
-            $this->bakong()->assertCanCancel($sale);
-        }
-
-        return DB::transaction(function () use ($sale, $user) {
+        return DB::transaction(function () use ($sale, $user, $paymentDecided) {
 
             // Reload and lock the sale row.
             $sale = Sale::query()
@@ -588,12 +533,15 @@ class SaleService
                 return $sale->load('items', 'payments');
             }
 
+            if (! $paymentDecided) {
+                app(UnresolvedPaymentService::class)->assertDecided($sale);
+            }
+
             if ($sale->refunds()->exists()) {
                 abort(422, 'This order has refunds. Refund the remaining items instead of cancelling it.');
             }
 
-            // Keep payment locks after the sale lock, matching confirmation
-            // and expiry transactions.
+            // Lock the payments after the sale, like the payment review does.
             $sale->payments()
                 ->orderBy('id')
                 ->lockForUpdate()

@@ -4,6 +4,7 @@ namespace App\Http\Resources;
 
 use App\Models\Sale;
 use App\Services\CurrencyService;
+use App\Services\UnresolvedPaymentService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -33,10 +34,11 @@ class PaymentResource extends JsonResource
             'reference' => $this->reference,
 
             'status' => $this->status,
+            // Only filled for old Bakong KHQR payments.
             'qr_reference' => $this->qr_reference,
             'receipt_image' => $this->receipt_image,
             // Only while a manager has to decide about the payment.
-            'review_notes' => $this->when($this->status === 'needs_review', $this->review_notes),
+            'review_notes' => $this->when(UnresolvedPaymentService::isUnresolved($this->resource), $this->review_notes),
 
             'paid_at' => $this->paid_at,
             'expired_at' => $this->expired_at,

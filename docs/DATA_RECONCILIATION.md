@@ -24,7 +24,27 @@ The command only reads. Run it on a copy of the database first if you want to be
 | KHR expenses that were probably saved in riel instead of USD | An amount in riel was saved as USD, so the profit is much too low. | Edit the expense: choose KHR and type the riel amount again. |
 | Cancelled purchases that were added to the stock | A purchase was received after it was cancelled. | Ask if the goods came. If not, adjust the stock. |
 | Purchases marked "partial" without a known paid amount | The old version did not save how much was paid. | Look up the payments and record them with **Purchases → Record payment**. |
-| QR payments that need a decision | The bank gave no clear answer. | Look at the bank account, then use **Orders → Review payment**. |
+| Old QR payments that need a decision | Bakong KHQR was removed before the payment had a final result. | See [Old QR payments](#old-qr-payments). |
 | Images still saved as text in the database | The old version kept images inside the tables. | `php artisan images:migrate --dry-run`, then without `--dry-run`. |
 | Users without a role | Their role was deleted. They cannot do anything. | Give them a role on the **Users** page. |
 | Accounts with the same email in different upper and lower case | Two accounts look the same at sign-in. | Decide which one is used. Change the email of the other one or set it to inactive. |
+
+## Old QR payments
+
+Bakong KHQR was removed on 2027-01-01. The system cannot ask the bank any more, so it never decides about an open QR payment. The order stays open and its stock stays reserved until a person decides.
+
+```bash
+php artisan payments:unresolved
+php artisan payments:unresolved --business=1 --json > unresolved.json
+```
+
+The command only reads. For each payment it shows the order, payment status, transaction reference, amount, currency, reserved stock and date.
+
+**Before the update:** if the old version was connected to the real bank, stop QR sales first and let its scheduler finish the open payments. Then make a backup and update.
+
+| Reason in the list | What to do |
+| --- | --- |
+| `waiting for a decision` | Look for the amount and the time on the bank statement. Then open **Orders**, filter by **Review payment**, and choose **Review old QR payment**. Money received: approve with the bank reference. The order is completed. No money: reject. The order is cancelled and the stock comes back once. |
+| `closed without a last bank check` | The order is already cancelled, but the customer may have paid in the last second. If the money is on the statement, return it and write it down. The stock is already back, so do not change it. |
+
+Approve needs the permission `payments.approve`, reject needs `payments.reject`. Both are saved in the activity log. The old merchant account of each business is in the activity log too (`bakong.settings_archived`).

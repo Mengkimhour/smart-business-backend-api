@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "2d4e3b4178ea993551483b727aa1ffc3",
+    "content-hash": "be589b9be51ad5772b573d5fcfba5dfb",
     "packages": [
         {
             "name": "brick/math",
@@ -593,66 +593,6 @@
             ],
             "time": "2026-12-28T15:37:14+00:00",
             "published-time": "2026-12-28T15:38:22+00:00"
-        },
-        {
-            "name": "fidele007/bakong-khqr-php",
-            "version": "v1.2.0",
-            "source": {
-                "type": "git",
-                "url": "https://github.com/fidele007/bakong-khqr-php.git",
-                "reference": "274ba40d9cea86a83055285839dafd6c1edea337"
-            },
-            "dist": {
-                "type": "zip",
-                "url": "https://api.github.com/repos/fidele007/bakong-khqr-php/zipball/274ba40d9cea86a83055285839dafd6c1edea337",
-                "reference": "274ba40d9cea86a83055285839dafd6c1edea337",
-                "shasum": ""
-            },
-            "require": {
-                "php": ">=7.4"
-            },
-            "require-dev": {
-                "laravel/pint": "^1.21",
-                "phpstan/phpstan": "^2.1.8",
-                "phpunit/phpunit": "^9.6",
-                "rector/rector": "^2.0.10",
-                "roave/security-advisories": "dev-latest"
-            },
-            "type": "library",
-            "autoload": {
-                "psr-4": {
-                    "KHQR\\": "src/"
-                }
-            },
-            "notification-url": "https://packagist.org/downloads/",
-            "license": [
-                "MIT"
-            ],
-            "authors": [
-                {
-                    "name": "Force Fidele KIEN",
-                    "email": "forcefidele@gmail.com",
-                    "homepage": "https://fidele007.github.io",
-                    "role": "Developer"
-                }
-            ],
-            "description": "A pure PHP implementation of the Bakong KHQR SDK",
-            "keywords": [
-                "bakong",
-                "khqr"
-            ],
-            "support": {
-                "issues": "https://github.com/fidele007/bakong-khqr-php/issues",
-                "source": "https://github.com/fidele007/bakong-khqr-php/tree/v1.2.0"
-            },
-            "funding": [
-                {
-                    "url": "https://www.github.com/sponsors/fidele007",
-                    "type": "github"
-                }
-            ],
-            "time": "2025-05-09T14:30:10+00:00",
-            "published-time": "2025-05-09T14:33:24+00:00"
         },
         {
             "name": "firebase/php-jwt",

@@ -46,7 +46,7 @@ Without Docker: install PostgreSQL 16, set `DB_HOST=127.0.0.1` in `.env`, then r
 
 | Value | Meaning |
 | --- | --- |
-| `APP_ENV` | `production` on a real server. It switches off demo data and the test QR codes. |
+| `APP_ENV` | `production` on a real server. It switches off demo data. |
 | `APP_DEBUG` | Always `false` on a real server. |
 | `APP_URL` | Public address of the API. Image addresses start with it. |
 | `FRONTEND_URL` | Public address of the web page. Used for CORS, password emails and Google sign-in. |
@@ -58,7 +58,6 @@ Without Docker: install PostgreSQL 16, set `DB_HOST=127.0.0.1` in `.env`, then r
 | `MAIL_*` | Needed for password resets and the weekly summary. `MAIL_MAILER=log` only writes emails to `storage/logs`. |
 | `GOOGLE_*` | Google sign-in. The page shows a clear message when it is empty. |
 | `DEMO_USER_PASSWORD` | Password of the demo users (local only). |
-| `BAKONG_*` | QR payments, see [docs/BAKONG_BACKEND_INTEGRATION.md](docs/BAKONG_BACKEND_INTEGRATION.md). |
 
 ## Google sign-in
 
@@ -132,7 +131,7 @@ First installation:
    * * * * * cd /path/to/backend && php artisan schedule:run >> /dev/null 2>&1
    ```
 
-   It closes expired QR payments (every minute), removes old sign-in tokens (every day) and sends the weekly summary (Monday, 08:00). There are no queued jobs, so no queue worker is needed.
+   It removes old sign-in tokens (every day) and sends the weekly summary (Monday, 08:00). There are no queued jobs, so no queue worker is needed.
 
 Every update:
 
@@ -174,13 +173,19 @@ To go back after a failed update, install the old version and restore the backup
 - All amounts are stored in USD. Riel amounts are kept next to them with the rate of that day.
 - **Revenue** = subtotal − discount of paid, completed orders − refunds. Tax is shown separately and is not revenue.
 - **Net profit** = revenue − cost of the sold goods − approved expenses. Pending and rejected expenses do not count.
-- A refund counts on the day of the refund. A QR order counts when the payment is confirmed.
+- A refund counts on the day of the refund. An unpaid order does not count.
 - Stock changes only through sales, refunds, received purchases, adjustments and transfers. Every change is in the stock history.
 - `cancelled` is final. An order with payments or history is never deleted.
 
 Ask your accountant to confirm the tax rule before you use the reports for a tax declaration.
 
+## Payment methods
+
+A sale, a refund, a purchase or an expense is paid by `cash`, `card` or `bank_transfer`, in USD or KHR. Every other method gets a 422 answer.
+
+Bakong KHQR was removed on 2027-01-01. Old payments keep the method `qr` and stay in the orders, receipts and reports as "Bakong KHQR (old)". `php artisan payments:unresolved` lists old QR payments without a final result. It only reads. See [docs/DATA_RECONCILIATION.md](docs/DATA_RECONCILIATION.md#old-qr-payments).
+
 ## Known limits
 
-- **Bakong QR payments are off in production.** They have never been tested with the real bank system. See [docs/BAKONG_BACKEND_INTEGRATION.md](docs/BAKONG_BACKEND_INTEGRATION.md).
+- **Card and bank transfer are recorded, not checked.** The cashier must see the money in the card terminal or the bank app before the sale is completed.
 - **Laravel 10 no longer gets security updates.** `composer audit` lists problems that are only fixed in Laravel 12. Plan this upgrade before a public launch.

@@ -120,9 +120,9 @@ class ReconcileHistory extends Command
             'partial_purchases' => ['Purchases marked "partial" without a known paid amount',
                 "SELECT business_id, id, number, total, created_at FROM purchases WHERE payment_status = 'partial' AND amount_paid = 0"],
 
-            'waiting_qr_payments' => ['QR payments that need a decision',
-                "SELECT business_id, id, payable_id, amount, currency, status, expired_at FROM payments
-                 WHERE method = 'qr' AND (status = 'needs_review' OR (status = 'pending' AND expired_at < NOW() AT TIME ZONE 'UTC' - INTERVAL '1 hour'))", ],
+            'waiting_qr_payments' => ['Old QR payments that need a decision (php artisan payments:unresolved)',
+                "SELECT business_id, id, payable_id, amount, currency, status, created_at FROM payments
+                 WHERE method = 'qr' AND status IN ('pending', 'needs_review')", ],
 
             'database_images' => ['Images still saved as text in the database (php artisan images:migrate)',
                 "SELECT business_id, 'product' AS type, id FROM products WHERE image LIKE 'data:%'

@@ -127,7 +127,7 @@ class RefundTest extends TestCase
 
     public function test_cancelled_unpaid_and_foreign_orders_cannot_be_refunded(): void
     {
-        $qr = $this->sell(['APPLE' => 1], ['payment_method' => 'qr']);
+        $qr = $this->oldQrSale(['APPLE' => 1]);
         $this->refund($qr, [0 => 1])->assertStatus(422);
 
         $sale = $this->sell(['APPLE' => 1]);

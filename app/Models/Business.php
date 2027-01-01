@@ -21,15 +21,6 @@ class Business extends Model
         'low_stock_threshold',
         'receipt_footer',
         'notification_settings',
-
-        // Bakong merchant configuration.
-        'bakong_account_id',
-        'bakong_merchant_name',
-        'bakong_merchant_city',
-
-        // Bakong account verification.
-        'bakong_verification_status',
-        'bakong_verified_at',
     ];
 
     protected $casts = [
@@ -37,8 +28,6 @@ class Business extends Model
         'tax_rate' => 'decimal:2',
         'notification_settings' => 'array',
         'logo' => \App\Casts\StoredImage::class,
-        'bakong_verified_at' => 'datetime',
-        'bakong_account_revision' => 'integer',
     ];
 
     public function branches(): HasMany

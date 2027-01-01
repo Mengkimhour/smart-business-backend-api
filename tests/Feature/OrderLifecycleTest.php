@@ -74,7 +74,7 @@ class OrderLifecycleTest extends TestCase
 
     public function test_mark_paid_rules_and_permissions(): void
     {
-        $qr = $this->sell(['APPLE' => 1], ['payment_method' => 'qr']);
+        $qr = $this->oldQrSale(['APPLE' => 1]);
         $this->postJson("/api/v1/orders/{$qr->id}/mark-paid", ['method' => 'cash'])->assertStatus(422);
 
         $sale = $this->unpaidOrder();

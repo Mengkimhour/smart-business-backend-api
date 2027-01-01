@@ -31,18 +31,14 @@ class Payment extends Model
         'transaction_hash',
 
         'status',
-        'qr_data',
-        'qr_reference',
-        'qr_md5',
-        'receipt_image',
-
         'paid_at',
-        'expired_at',
         'reviewed_at',
         'reviewed_by',
         'review_notes',
-        'last_checked_at',
-        'final_checked_at',
+
+        // The columns qr_*, receipt_image, expired_at, last_checked_at and
+        // final_checked_at belong to old Bakong KHQR payments. They are history:
+        // the application reads them, but never fills them again.
     ];
 
     protected $casts = [
@@ -54,8 +50,6 @@ class Payment extends Model
         'paid_at' => 'datetime',
         'expired_at' => 'datetime',
         'reviewed_at' => 'datetime',
-        'last_checked_at' => 'datetime',
-        'final_checked_at' => 'datetime',
     ];
 
     public function payable(): MorphTo

@@ -6,8 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\CheckoutRequest;
 use App\Models\Sale;
 use App\Services\ActivityLogger;
-use App\Services\Bakong\BakongPaymentService;
 use App\Services\SaleService;
+use App\Services\UnresolvedPaymentService;
 use App\Support\ApiResponse;
 use App\Support\BusinessTime;
 use App\Support\Search;
@@ -34,13 +34,7 @@ class PosController extends Controller
 
         $sale->loadMissing('payments');
 
-        return ApiResponse::success(
-            $this->receipt($sale, true),
-            $sale->status === 'pending'
-                ? 'QR payment created. Awaiting payment verification.'
-                : 'Sale completed',
-            201
-        );
+        return ApiResponse::success($this->receipt($sale), 'Sale completed', 201);
     }
 
     /**
@@ -77,7 +71,7 @@ class PosController extends Controller
         }
 
         if ($request->boolean('payment_review')) {
-            $q->whereHas('payments', fn ($p) => $p->where('status', 'needs_review'));
+            $q->whereHas('payments', fn ($p) => UnresolvedPaymentService::whereUnresolved($p));
         }
 
         $dates = $request->validate(['from' => ['nullable', 'date_format:Y-m-d'], 'to' => ['nullable', 'date_format:Y-m-d']]);
@@ -176,14 +170,6 @@ class PosController extends Controller
         );
     }
 
-    /** What the POS needs to know before a sale: can this server take QR payments? */
-    public function config(Request $request, BakongPaymentService $bakong)
-    {
-        return ApiResponse::success([
-            'qr' => $bakong->availability($request->user()->business),
-        ]);
-    }
-
     public function destroy(int $id)
     {
         $sale = Sale::with('payments')->findOrFail($id);
@@ -220,7 +206,7 @@ class PosController extends Controller
 
     private function hasOpenPayment(Sale $sale): bool
     {
-        return $sale->payments->contains(fn ($payment) => $payment->status === 'needs_review');
+        return $sale->payments->contains(fn ($payment) => UnresolvedPaymentService::isUnresolved($payment));
     }
 
     /** The order goes away together with its payments. A short summary stays in the activity log. */
@@ -235,16 +221,9 @@ class PosController extends Controller
         });
     }
 
-    /**
-     * Format sale receipt.
-     *
-     * QR data is included only for the initial checkout response
-     * and only while the QR payment is pending.
-     */
-    private function receipt(
-        Sale $s,
-        bool $includeQrData = false
-    ): array {
+    /** Format sale receipt. */
+    private function receipt(Sale $s): array
+    {
         $pay = $s->relationLoaded('payments')
             ? $s->payments->first()
             : null;
@@ -286,17 +265,8 @@ class PosController extends Controller
             'payment_id' => $pay?->id,
             'payment_record_status' => $pay?->status,
 
-            ...(
-                $includeQrData
-                && $pay?->method === 'qr'
-                && $pay?->status === 'pending'
-                    ? [
-                        'qr_data' => $pay->qr_data,
-                        'qr_reference' => $pay->qr_reference,
-                        'expired_at' => $pay->expired_at,
-                    ]
-                    : []
-            ),
+            // Only true for an old QR payment that a manager still has to decide about.
+            'payment_unresolved' => $pay !== null && UnresolvedPaymentService::isUnresolved($pay),
 
             // "received" and "change" are in the payment currency, not in USD.
             'payment_currency' => $pay?->currency ?? $s->currency,
