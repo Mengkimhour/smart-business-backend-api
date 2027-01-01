@@ -1,29 +1,36 @@
 <?php
 
-use App\Http\Controllers\Api\V1\{
-    AuthController,
-    DashboardController,
-    InventoryController,
-    InventoryTransferController,
-    PaymentController,
-    MiscController,
-    PosController,
-    PurchaseController,
-    ResourceController,
-    SettingsController
-};
+use App\Http\Controllers\Api\V1\AuthController;
+use App\Http\Controllers\Api\V1\DashboardController;
+use App\Http\Controllers\Api\V1\InventoryController;
+use App\Http\Controllers\Api\V1\InventoryTransferController;
+use App\Http\Controllers\Api\V1\MiscController;
+use App\Http\Controllers\Api\V1\PaymentController;
+use App\Http\Controllers\Api\V1\PosController;
+use App\Http\Controllers\Api\V1\PurchaseController;
+use App\Http\Controllers\Api\V1\RefundController;
+use App\Http\Controllers\Api\V1\ResourceController;
+use App\Http\Controllers\Api\V1\SettingsController;
+use App\Http\Controllers\Auth\GoogleAccountController;
 use App\Http\Controllers\Auth\GoogleAuthController;
+use App\Models\Permission;
 use App\Support\ApiResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
-Route::prefix('v1')->group(function () {
+// 18 digits always fit into a PostgreSQL bigint. A longer ID is a page that does not exist (404).
+$id = '[0-9]{1,18}';
+
+Route::prefix('v1')->group(function () use ($id) {
 
     // Password reset landing route.
     Route::get(
         'password/reset/{token}',
-        fn () => response()->json([
-            'message' => 'Reset link received.',
-        ])
+        // Links from older emails: send the user to the reset page of the web app.
+        fn (Request $request, string $token) => redirect()->away(
+            config('app.frontend_url').'/#/reset-password?token='.urlencode($token)
+            .'&email='.urlencode((string) $request->query('email', ''))
+        )
     )->name('password.reset');
 
     // Health check.
@@ -44,12 +51,20 @@ Route::prefix('v1')->group(function () {
 
     // Authentication routes.
     Route::prefix('auth')
-        ->middleware('throttle:20,1')
+        ->middleware('throttle:'.config('sbs.sign_in_requests_per_minute').',1')
         ->group(function () {
             Route::post('login', [AuthController::class, 'login']);
             Route::post('register', [AuthController::class, 'register']);
             Route::post('forgot-password', [AuthController::class, 'forgotPassword']);
             Route::post('reset-password', [AuthController::class, 'resetPassword']);
+        });
+
+    // One Google sign-in needs up to four requests, and a whole shop can share one address. No password
+    // can be guessed here, so this has its own, higher limit. The last word gives it an own counter.
+    Route::prefix('auth')
+        ->middleware('throttle:60,1,google')
+        ->group(function () {
+            Route::post('invitations/preview', [AuthController::class, 'previewInvitation']);
 
             Route::match(
                 ['get', 'post'],
@@ -71,13 +86,15 @@ Route::prefix('v1')->group(function () {
     // Authenticated API routes.
     Route::middleware([
         'auth:sanctum',
+        'active',
         'load.perms',
-        'throttle:120,1',
+        'throttle:api',
         'writes:90',
-    ])->group(function () {
+        'fresh.reports',
+    ])->group(function () use ($id) {
 
         // User authentication and profile.
-        Route::prefix('auth')->group(function () {
+        Route::prefix('auth')->group(function () use ($id) {
             Route::get('me', [AuthController::class, 'me']);
             Route::post('logout', [AuthController::class, 'logout']);
             Route::put('profile', [AuthController::class, 'updateProfile']);
@@ -86,6 +103,13 @@ Route::prefix('v1')->group(function () {
                 'change-password',
                 [AuthController::class, 'changePassword']
             );
+
+            // Connect the own Google account. The password is checked, so few tries are allowed.
+            Route::middleware('throttle:10,1,google-link')->group(function () {
+                Route::post('google/link/start', [GoogleAccountController::class, 'start']);
+                Route::post('google/link', [GoogleAccountController::class, 'confirm']);
+                Route::delete('google/link', [GoogleAccountController::class, 'disconnect']);
+            });
 
             Route::post(
                 'invitations',
@@ -97,10 +121,21 @@ Route::prefix('v1')->group(function () {
                 [AuthController::class, 'listInvitations']
             );
 
+            // Small and fast: a page asks this while an email is on its way.
+            Route::get(
+                'invitations/email-status',
+                [AuthController::class, 'invitationEmailStatus']
+            );
+
+            Route::post(
+                'invitations/{id}/resend',
+                [AuthController::class, 'resendInvitation']
+            )->where('id', $id);
+
             Route::delete(
                 'invitations/{id}',
                 [AuthController::class, 'revokeInvitation']
-            )->whereNumber('id');
+            )->where('id', $id);
         });
 
         // Dashboard.
@@ -114,6 +149,27 @@ Route::prefix('v1')->group(function () {
             'reports/overview',
             [DashboardController::class, 'reports']
         )->middleware('permission:reports.view');
+
+        // Same data as the report page, for the CSV files.
+        Route::get(
+            'reports/export',
+            [DashboardController::class, 'reports']
+        )->middleware('permission:reports.export')->name('reports.export');
+
+        // Data that every signed-in user needs.
+        Route::get('settings/context', [SettingsController::class, 'context']);
+        Route::get('branches/options', [MiscController::class, 'branches']);
+
+        Route::get(
+            'expenses/summary',
+            [DashboardController::class, 'expenseSummary']
+        )->middleware('permission:expenses.view');
+
+        foreach (['products', 'customers'] as $resource) {
+            Route::get("$resource/export", [ResourceController::class, 'export'])
+                ->middleware("permission:$resource.export")
+                ->defaults('resource', $resource);
+        }
 
         // Standard CRUD resources.
         $resources = [
@@ -142,7 +198,7 @@ Route::prefix('v1')->group(function () {
             )
                 ->middleware("permission:$resource.view")
                 ->defaults('resource', $resource)
-                ->whereNumber('id');
+                ->where('id', $id);
 
             Route::post(
                 $resource,
@@ -157,7 +213,7 @@ Route::prefix('v1')->group(function () {
             )
                 ->middleware("permission:$resource.update")
                 ->defaults('resource', $resource)
-                ->whereNumber('id');
+                ->where('id', $id);
 
             Route::delete(
                 "$resource/{id}",
@@ -165,7 +221,7 @@ Route::prefix('v1')->group(function () {
             )
                 ->middleware("permission:$resource.delete")
                 ->defaults('resource', $resource)
-                ->whereNumber('id');
+                ->where('id', $id);
 
             Route::post(
                 "$resource/bulk-delete",
@@ -179,7 +235,7 @@ Route::prefix('v1')->group(function () {
         Route::get(
             'permissions',
             fn () => ApiResponse::success(
-                \App\Models\Permission::select(
+                Permission::select(
                     'id',
                     'name',
                     'group',
@@ -194,6 +250,20 @@ Route::prefix('v1')->group(function () {
             [PosController::class, 'checkout']
         )->middleware('permission:sales.create');
 
+        // A manager allows one sale above the limits of the cashier. Few tries, because it checks a password.
+        Route::post('pos/approvals', [PosController::class, 'approve'])
+            ->middleware(['permission:sales.create', 'throttle:10,1,approval']);
+
+        // Cancellations. Who may cancel a paid order is checked in OrderCancellationService.
+        Route::post('orders/{id}/cancel', [PosController::class, 'cancel'])
+            ->middleware('permission:orders.update,orders.cancel')->where('id', $id);
+        Route::post('orders/{id}/cancellation-requests', [PosController::class, 'requestCancellation'])
+            ->middleware('permission:orders.update,sales.create')->where('id', $id);
+        Route::get('cancellation-requests', [PosController::class, 'cancellationRequests'])
+            ->middleware('permission:orders.view');
+        Route::post('cancellation-requests/{id}/{decision}', [PosController::class, 'decideCancellation'])
+            ->middleware('permission:orders.cancel')->where('id', $id)->whereIn('decision', ['approve', 'reject']);
+
         // Orders.
         Route::get(
             'orders',
@@ -205,21 +275,62 @@ Route::prefix('v1')->group(function () {
             [PosController::class, 'show']
         )
             ->middleware('permission:orders.view,sales.view')
-            ->whereNumber('id');
+            ->where('id', $id);
 
         Route::patch(
             'orders/{id}',
             [PosController::class, 'update']
         )
             ->middleware('permission:orders.update')
-            ->whereNumber('id');
+            ->where('id', $id);
 
         Route::delete(
             'orders/{id}',
             [PosController::class, 'destroy']
         )
             ->middleware('permission:orders.delete')
-            ->whereNumber('id');
+            ->where('id', $id);
+
+        Route::post(
+            'orders/{id}/mark-paid',
+            [PosController::class, 'markPaid']
+        )
+            ->middleware('permission:orders.approve')
+            ->where('id', $id);
+
+        // Refunds.
+        Route::get(
+            'orders/{id}/refund-options',
+            [RefundController::class, 'options']
+        )
+            ->middleware('permission:refunds.create')
+            ->where('id', $id);
+
+        Route::post(
+            'orders/{id}/refunds',
+            [RefundController::class, 'store']
+        )
+            ->middleware('permission:refunds.create')
+            ->where('id', $id);
+
+        Route::get(
+            'refunds',
+            [RefundController::class, 'index']
+        )->middleware('permission:refunds.view');
+
+        Route::get(
+            'refunds/{id}',
+            [RefundController::class, 'show']
+        )
+            ->middleware('permission:refunds.view')
+            ->where('id', $id);
+
+        Route::post(
+            'refunds/{id}/confirm',
+            [RefundController::class, 'confirm']
+        )
+            ->middleware('permission:refunds.approve')
+            ->where('id', $id);
 
         Route::post(
             'orders/bulk-delete',
@@ -237,31 +348,62 @@ Route::prefix('v1')->group(function () {
             [PurchaseController::class, 'show']
         )
             ->middleware('permission:purchases.view')
-            ->whereNumber('id');
+            ->where('id', $id);
 
         Route::post(
             'purchases',
             [PurchaseController::class, 'store']
         )->middleware('permission:purchases.create');
 
+        Route::put(
+            'purchases/{id}',
+            [PurchaseController::class, 'update']
+        )
+            ->middleware('permission:purchases.update')
+            ->where('id', $id);
+
+        Route::post(
+            'purchases/{id}/cancel',
+            [PurchaseController::class, 'cancel']
+        )
+            ->middleware('permission:purchases.update')
+            ->where('id', $id);
+
+        Route::post(
+            'purchases/{id}/payments',
+            [PurchaseController::class, 'pay']
+        )
+            ->middleware('permission:purchases.approve,payments.approve')
+            ->where('id', $id);
+
+        Route::post(
+            'purchases/bulk-delete',
+            [PurchaseController::class, 'bulkDestroy']
+        )->middleware('permission:purchases.delete');
+
         Route::post(
             'purchases/{id}/receive',
             [PurchaseController::class, 'receive']
         )
             ->middleware('permission:purchases.update')
-            ->whereNumber('id');
+            ->where('id', $id);
 
         Route::delete(
             'purchases/{id}',
             [PurchaseController::class, 'destroy']
         )
             ->middleware('permission:purchases.delete')
-            ->whereNumber('id');
+            ->where('id', $id);
 
         // Inventory.
         Route::get(
             'inventory/movements',
             [InventoryController::class, 'movements']
+        )->middleware('permission:inventory.view');
+
+        Route::get(
+            'inventory/summary',
+            [InventoryController::class, 'summary']
         )->middleware('permission:inventory.view');
 
         Route::get(
@@ -280,7 +422,7 @@ Route::prefix('v1')->group(function () {
             [InventoryTransferController::class, 'show']
         )
             ->middleware('permission:inventory.view')
-            ->whereNumber('id');
+            ->where('id', $id);
 
         Route::post(
             'inventory/transfers',
@@ -304,17 +446,15 @@ Route::prefix('v1')->group(function () {
             [PaymentController::class, 'show']
         )
             ->middleware('permission:payments.view')
-            ->whereNumber('id');
+            ->where('id', $id);
 
-        // Development/testing only: mock confirmation endpoint.
-        if (app()->environment(['local', 'testing'])) {
-            Route::post(
-                'payments/{id}/mock-confirm',
-                [PaymentController::class, 'mockConfirm']
-            )
-                ->middleware('permission:payments.approve')
-                ->whereNumber('id');
-        }
+        // Manual decision about an old QR payment without a final result.
+        Route::post(
+            'payments/{id}/review',
+            [PaymentController::class, 'review']
+        )
+            ->middleware('permission:payments.approve,payments.reject')
+            ->where('id', $id);
 
         // Settings.
         Route::get(
@@ -326,12 +466,6 @@ Route::prefix('v1')->group(function () {
             'settings',
             [SettingsController::class, 'update']
         )->middleware('permission:settings.update');
-
-        // Bakong merchant account verification.
-        Route::post(
-            'settings/bakong/verify',
-            [SettingsController::class, 'verifyBakongAccount']
-        )->middleware('permission:bakong.update');
 
         // Preferences.
         Route::get(

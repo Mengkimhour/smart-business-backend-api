@@ -26,17 +26,17 @@ return new class extends Migration
     public function down(): void
     {
         Schema::table('expenses', function (Blueprint $t) {
-            $t->dropIndex('user_id');
+            $t->dropIndex(['user_id']);
         });
 
         Schema::table('purchase_items', function (Blueprint $t) {
-            $t->dropIndex('product_id');
-            $t->dropIndex('purchase_id');
+            $t->dropIndex(['product_id']);
+            $t->dropIndex(['purchase_id']);
         });
 
         Schema::table('sales', function (Blueprint $t) {
-            $t->dropIndex('user_id');
-            $t->dropIndex('customer_id');
+            $t->dropIndex(['user_id']);
+            $t->dropIndex(['customer_id']);
         });
     }
 };

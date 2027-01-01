@@ -8,9 +8,17 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Role extends Model
 {
-    protected $fillable = ['business_id', 'name', 'slug', 'description', 'is_system'];
-    protected $casts = ['is_system' => 'boolean'];
+    protected $fillable = ['business_id', 'name', 'slug', 'description', 'is_system', 'max_discount_percent'];
 
-    public function permissions(): BelongsToMany { return $this->belongsToMany(Permission::class); }
-    public function users(): HasMany { return $this->hasMany(User::class); }
+    protected $casts = ['is_system' => 'boolean', 'max_discount_percent' => 'decimal:2'];
+
+    public function permissions(): BelongsToMany
+    {
+        return $this->belongsToMany(Permission::class);
+    }
+
+    public function users(): HasMany
+    {
+        return $this->hasMany(User::class);
+    }
 }

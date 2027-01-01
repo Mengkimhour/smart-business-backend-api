@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Casts\StoredImage;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
@@ -21,23 +22,15 @@ class Business extends Model
         'low_stock_threshold',
         'receipt_footer',
         'notification_settings',
-
-        // Bakong merchant configuration.
-        'bakong_account_id',
-        'bakong_merchant_name',
-        'bakong_merchant_city',
-
-        // Bakong account verification.
-        'bakong_verification_status',
-        'bakong_verified_at',
+        'cash_rounding_increment',
+        'cash_rounding_method',
     ];
 
     protected $casts = [
         'exchange_rate' => 'decimal:6',
         'tax_rate' => 'decimal:2',
         'notification_settings' => 'array',
-        'bakong_verified_at' => 'datetime',
-        'bakong_account_revision' => 'integer',
+        'logo' => StoredImage::class,
     ];
 
     public function branches(): HasMany

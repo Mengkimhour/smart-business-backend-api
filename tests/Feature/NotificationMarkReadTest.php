@@ -5,6 +5,8 @@ namespace Tests\Feature;
 use App\Models\Business;
 use App\Models\Notification;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
 class NotificationMarkReadTest extends TestCase
@@ -22,16 +24,20 @@ class NotificationMarkReadTest extends TestCase
         ], $attributes));
     }
 
-    private function markRead(array $ids): \Illuminate\Testing\TestResponse
+    private function markRead(array $ids): TestResponse
     {
         return $this->postJson('/api/v1/notifications/read', ['ids' => $ids]);
     }
 
     private function readAt(int $id): ?string
     {
-        return Notification::withoutGlobalScopes()
-            ->whereKey($id)
-            ->value('read_at');
+        // Personal notifications use notifications.read_at. Shared ones are read
+        // per user in notification_reads (ISSUE-037).
+        return Notification::withoutGlobalScopes()->whereKey($id)->value('read_at')
+            ?? DB::table('notification_reads')
+                ->where('notification_id', $id)
+                ->where('user_id', $this->sokha->id)
+                ->value('read_at');
     }
 
     public function test_missing_ids_returns_422(): void

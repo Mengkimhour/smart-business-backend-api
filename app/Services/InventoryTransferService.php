@@ -7,13 +7,14 @@ use App\Models\Inventory;
 use App\Models\InventoryMovement;
 use App\Models\InventoryTransfer;
 use App\Models\InventoryTransferItem;
-use App\Models\Notification;
 use App\Models\Product;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class InventoryTransferService
 {
+    public function __construct(private NotificationService $notifications) {}
+
     /**
      * Transfer stock between two branches atomically.
      */
@@ -90,8 +91,8 @@ class InventoryTransferService
                 $quantity = (string) ($item['quantity'] ?? '');
 
                 if (
-                    !preg_match('/^\d{1,12}(?:\.\d{1,3})?$/', $quantity)
-                    || !is_numeric($quantity)
+                    ! preg_match('/^\d{1,12}(?:\.\d{1,3})?$/', $quantity)
+                    || ! is_numeric($quantity)
                     || bccomp($quantity, '0', 3) <= 0
                 ) {
                     throw ValidationException::withMessages([
@@ -131,7 +132,7 @@ class InventoryTransferService
                 ->get();
 
             $inventoryMap = $inventoryRows->keyBy(
-                fn ($row) => $row->branch_id . ':' . $row->product_id
+                fn ($row) => $row->branch_id.':'.$row->product_id
             );
 
             // Verify all source stock before writing any records.
@@ -140,7 +141,7 @@ class InventoryTransferService
                 $quantity = (string) $item['quantity'];
 
                 $sourceInventory = $inventoryMap->get(
-                    $fromBranchId . ':' . $productId
+                    $fromBranchId.':'.$productId
                 );
 
                 $available = $sourceInventory
@@ -174,8 +175,8 @@ class InventoryTransferService
                 $quantity = (string) $item['quantity'];
                 $product = $products->get($productId);
 
-                $sourceKey = $fromBranchId . ':' . $productId;
-                $destinationKey = $toBranchId . ':' . $productId;
+                $sourceKey = $fromBranchId.':'.$productId;
+                $destinationKey = $toBranchId.':'.$productId;
 
                 $sourceInventory = $inventoryMap->get($sourceKey);
                 $destinationInventory = $inventoryMap->get($destinationKey);
@@ -184,7 +185,7 @@ class InventoryTransferService
                 $sourceAfter = bcsub($sourceBefore, $quantity, 3);
 
                 // Create destination inventory if it does not exist.
-                if (!$destinationInventory) {
+                if (! $destinationInventory) {
                     $destinationInventory = Inventory::create([
                         'business_id' => $businessId,
                         'branch_id' => $toBranchId,
@@ -241,7 +242,7 @@ class InventoryTransferService
                     'source_id' => $transfer->id,
                 ]);
 
-                $this->notifyIfLow($product, $sourceAfter);
+                $this->notifications->stockChanged($product, $sourceBefore, $sourceAfter, $fromBranch);
             }
 
             return $transfer->load([
@@ -259,15 +260,15 @@ class InventoryTransferService
     private function generateUniqueReference(int $businessId): string
     {
         for ($attempt = 0; $attempt < 5; $attempt++) {
-            $reference = 'TRF-' . now()->format('YmdHis')
-                . '-' . strtoupper(bin2hex(random_bytes(6)));
+            $reference = 'TRF-'.now()->format('YmdHis')
+                .'-'.strtoupper(bin2hex(random_bytes(6)));
 
             $exists = InventoryTransfer::withoutGlobalScopes()
                 ->where('business_id', $businessId)
                 ->where('reference', $reference)
                 ->exists();
 
-            if (!$exists) {
+            if (! $exists) {
                 return $reference;
             }
         }
@@ -276,44 +277,6 @@ class InventoryTransferService
             'reference' => [
                 'Unable to generate a unique transfer reference. Please try again.',
             ],
-        ]);
-    }
-
-    /**
-     * Notify when source stock reaches or falls below reorder level.
-     */
-    private function notifyIfLow(Product $product, string $after): void
-    {
-        $reorderLevel = (string) ($product->reorder_level ?? '0');
-
-        if (bccomp($after, $reorderLevel, 3) > 0) {
-            return;
-        }
-
-        $isOutOfStock = bccomp($after, '0', 3) <= 0;
-
-        $title = $isOutOfStock
-            ? "Out of stock: {$product->name}"
-            : "Low stock: {$product->name}";
-
-        $exists = Notification::withoutGlobalScopes()
-            ->where('business_id', $product->business_id)
-            ->where('title', $title)
-            ->whereNull('read_at')
-            ->exists();
-
-        if ($exists) {
-            return;
-        }
-
-        Notification::create([
-            'business_id' => $product->business_id,
-            'type' => $isOutOfStock ? 'danger' : 'warning',
-            'title' => $title,
-            'message' => $isOutOfStock
-                ? 'Stock reached 0 after warehouse transfer.'
-                : "Only {$after} units left after warehouse transfer.",
-            'link' => '/inventory',
         ]);
     }
 }

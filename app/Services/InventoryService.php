@@ -5,20 +5,28 @@ namespace App\Services;
 use App\Models\Branch;
 use App\Models\Inventory;
 use App\Models\InventoryMovement;
-use App\Models\Notification;
 use App\Models\Product;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class InventoryService
 {
+    /** numeric(15,3) in the database. */
+    private const MAX_STOCK = '999999999999.999';
+
+    public function __construct(private NotificationService $notifications, private CostService $costs) {}
+
     /**
      * Apply a signed quantity change for a product in a branch.
      *
      * Positive delta = stock in.
      * Negative delta = stock out.
      *
-     * Inventory, movement, and notification changes are atomic.
+     * With a unit cost, stock that comes in changes the weighted average cost.
+     *
+     * Inventory, movement, cost and notification changes are atomic.
+     * Callers with several products sort them by product ID, so two requests
+     * never wait for each other.
      */
     public function move(
         Product $product,
@@ -28,7 +36,8 @@ class InventoryService
         ?string $reason,
         ?string $reference,
         ?int $userId,
-        $source = null
+        $source = null,
+        ?string $unitCost = null
     ): InventoryMovement {
         return DB::transaction(function () use (
             $product,
@@ -38,7 +47,8 @@ class InventoryService
             $reason,
             $reference,
             $userId,
-            $source
+            $source,
+            $unitCost
         ) {
             // Validate and lock the branch.
             // The branch lock also coordinates concurrent stock updates
@@ -49,20 +59,20 @@ class InventoryService
                 ->lockForUpdate()
                 ->first();
 
-            if (!$branch) {
+            if (! $branch) {
                 throw ValidationException::withMessages([
                     'branch_id' => [
-                        'The selected branch does not belong to this business.'
-                    ]
+                        'The selected branch does not belong to this business.',
+                    ],
                 ]);
             }
 
             // Validate supported inventory movement types.
-            if (!in_array($type, ['in', 'out', 'adjustment'], true)) {
+            if (! in_array($type, ['in', 'out', 'adjustment'], true)) {
                 throw ValidationException::withMessages([
                     'type' => [
-                        'Invalid inventory movement type.'
-                    ]
+                        'Invalid inventory movement type.',
+                    ],
                 ]);
             }
 
@@ -72,8 +82,8 @@ class InventoryService
             if ($sign === 0) {
                 throw ValidationException::withMessages([
                     'quantity' => [
-                        'The stock adjustment quantity must not be zero.'
-                    ]
+                        'The stock adjustment quantity must not be zero.',
+                    ],
                 ]);
             }
 
@@ -85,10 +95,13 @@ class InventoryService
             ) {
                 throw ValidationException::withMessages([
                     'quantity' => [
-                        'The quantity sign does not match the movement type.'
-                    ]
+                        'The quantity sign does not match the movement type.',
+                    ],
                 ]);
             }
+
+            // The product lock keeps the total stock and the average cost together.
+            $cost = (string) Product::withoutGlobalScopes()->whereKey($product->id)->lockForUpdate()->value('cost_price');
 
             // Explicitly filter business_id because withoutGlobalScopes()
             // bypasses the BelongsToBusiness global scope.
@@ -100,7 +113,7 @@ class InventoryService
                 ->first();
 
             // Create the inventory row if it does not exist.
-            if (!$inventory) {
+            if (! $inventory) {
                 $inventory = Inventory::create([
                     'business_id' => $product->business_id,
                     'branch_id' => $branch->id,
@@ -121,9 +134,19 @@ class InventoryService
             if (bccomp($after, '0', 3) < 0) {
                 throw ValidationException::withMessages([
                     'items' => [
-                        "Insufficient stock for {$product->name}."
-                    ]
+                        "Insufficient stock for {$product->name}.",
+                    ],
                 ]);
+            }
+
+            if (bccomp($after, self::MAX_STOCK, 3) > 0) {
+                throw ValidationException::withMessages([
+                    'quantity' => ["The stock of {$product->name} would be too large."],
+                ]);
+            }
+
+            if ($unitCost !== null && $sign > 0) {
+                $cost = $this->costs->addStock($product, $delta, $unitCost, (string) $reason, $reference, $userId);
             }
 
             // Update inventory quantity.
@@ -146,56 +169,13 @@ class InventoryService
                     ? get_class($source)
                     : null,
                 'source_id' => $source?->id,
+                'unit_cost' => $cost,
             ]);
 
             // Create a low-stock notification when necessary.
-            $this->notifyIfLow(
-                $product,
-                (float) $after
-            );
+            $this->notifications->stockChanged($product, $before, $after, $branch);
 
             return $movement;
         });
-    }
-
-    /**
-     * Create a notification when stock reaches or falls below
-     * the product reorder level.
-     */
-    private function notifyIfLow(
-        Product $product,
-        float $after
-    ): void {
-        $reorderLevel = (float) $product->reorder_level;
-
-        if ($after > $reorderLevel) {
-            return;
-        }
-
-        $title = $after <= 0
-            ? "Out of stock: {$product->name}"
-            : "Low stock: {$product->name}";
-
-        $exists = Notification::withoutGlobalScopes()
-            ->where('business_id', $product->business_id)
-            ->where('title', $title)
-            ->whereNull('read_at')
-            ->exists();
-
-        if ($exists) {
-            return;
-        }
-
-        Notification::create([
-            'business_id' => $product->business_id,
-            'type' => $after <= 0
-                ? 'danger'
-                : 'warning',
-            'title' => $title,
-            'message' => $after <= 0
-                ? 'Stock reached 0. Consider creating a purchase order.'
-                : "Only {$after} units left (reorder at {$product->reorder_level}).",
-            'link' => '/inventory',
-        ]);
     }
 }

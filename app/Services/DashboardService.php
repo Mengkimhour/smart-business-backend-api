@@ -3,17 +3,22 @@
 namespace App\Services;
 
 use App\Models\Customer;
-use App\Models\Inventory;
-use App\Models\Product;
 use App\Models\Sale;
-use App\Models\SaleItem;
-use Illuminate\Support\Facades\Cache;
+use App\Support\Numbers;
 use Illuminate\Support\Facades\DB;
 
-/** Aggregated dashboard metrics — batched SQL, no N+1. Amounts in base currency. */
+/**
+ * Dashboard numbers. Money rules come from FinancialService, so the dashboard
+ * and the reports always show the same values. Amounts are in USD. When a
+ * branch is given, every value is for that branch only.
+ */
 class DashboardService
 {
-    public function __construct(private PeriodService $period) {}
+    public function __construct(
+        private PeriodService $period,
+        private FinancialService $finance,
+        private StockService $stock
+    ) {}
 
     public function summary(
         int $businessId,
@@ -24,200 +29,63 @@ class DashboardService
     ): array {
         $cacheKey = "dashboard:{$businessId}:{$range}:{$from}:{$to}:{$branchId}";
 
-        return Cache::remember(
+        return ReportCache::remember(
+            $businessId,
             $cacheKey,
-            60,
             fn () => $this->compute($businessId, $range, $from, $to, $branchId)
         );
     }
 
-    private function compute(
-        int $businessId,
-        string $range,
-        ?string $from,
-        ?string $to,
-        ?int $branchId = null
-    ): array {
-        $b = $this->period->bounds($range, $from, $to);
+    private function compute(int $businessId, string $range, ?string $from, ?string $to, ?int $branchId): array
+    {
+        $period = $this->period->bounds($range, $from, $to);
+        $previousPeriod = ['start' => $period['prev_start'], 'end' => $period['prev_end']] + $period;
 
-        $base = fn () => Sale::query()
-            ->where('status', '!=', 'cancelled')
-            ->when($branchId, fn ($q) => $q->where('branch_id', $branchId));
+        $current = $this->finance->totals($businessId, $period, $branchId);
+        $previous = $this->finance->totals($businessId, $previousPeriod, $branchId);
 
-        $cur = $base()->whereBetween('created_at', [$b['start'], $b['end']]);
-        $prev = $base()->whereBetween('created_at', [$b['prev_start'], $b['prev_end']]);
+        $change = fn ($now, $before) => $before
+            ? round(($now - $before) / abs($before) * 100, 1)
+            : ($now ? 100 : 0);
+        $kpi = fn (string $key) => [
+            'value' => $current[$key],
+            'change' => $change($current[$key], $previous[$key]),
+        ];
 
-        $pct = fn ($a, $x) => $x
-            ? round(($a - $x) / $x * 100, 1)
-            : ($a ? 100 : 0);
+        // All orders of the period, also pending and cancelled ones.
+        $orders = Sale::withoutGlobalScopes()
+            ->where('business_id', $businessId)
+            ->when($branchId !== null, fn ($q) => $q->where('branch_id', $branchId));
 
-        // Batch 1: current + previous aggregates
-        $agg = fn ($q) => (clone $q)
-            ->selectRaw(
-                'COALESCE(SUM(total), 0) revenue,
-                 COUNT(*) orders,
-                 COALESCE(AVG(total), 0) avg_order'
-            )
-            ->first();
-
-        $c = $agg($cur);
-        $p = $agg($prev);
-
-        // Batch 2: units + COGS
-        $curIds = (clone $cur)->select('id');
-        $prevIds = (clone $prev)->select('id');
-
-        $unitsCur = (float) SaleItem::whereIn('sale_id', $curIds)->sum('quantity');
-
-        $unitsPrev = (float) SaleItem::whereIn(
-            'sale_id',
-            (clone $prev)->select('id')
-        )->sum('quantity');
-
-        $cogsData = SaleItem::whereIn('sale_id', $curIds)
-            ->selectRaw('COALESCE(SUM(quantity * unit_cost), 0) v')
-            ->value('v');
-
-        $cogsPrev = (float) SaleItem::whereIn(
-            'sale_id',
-            (clone $prev)->select('id')
-        )
-            ->selectRaw('COALESCE(SUM(quantity * unit_cost), 0) v')
-            ->value('v');
-
-        // Batch 3: order statuses
-        // Use a separate query so cancelled orders are included.
-        $statusQuery = Sale::query()
-            ->whereBetween('created_at', [$b['start'], $b['end']])
-            ->when($branchId, fn ($q) => $q->where('branch_id', $branchId));
-
-        $statuses = $statusQuery
+        $statuses = (clone $orders)
+            ->whereBetween('created_at', [$period['start'], $period['end']])
             ->selectRaw("
                 COUNT(*) FILTER (WHERE status = 'completed') AS completed,
                 COUNT(*) FILTER (WHERE status = 'pending') AS pending,
                 COUNT(*) FILTER (WHERE status = 'cancelled') AS cancelled
             ")
-            ->first();
+            ->toBase()->first();
 
-        // Batch 4: new customers
-        $newCust = Customer::whereBetween(
-            'created_at',
-            [$b['start'], $b['end']]
-        )->count();
+        $customers = $this->newCustomers($businessId, $period, $branchId);
+        $previousCustomers = $this->newCustomers($businessId, $previousPeriod, $branchId);
 
-        $prevCust = Customer::whereBetween(
-            'created_at',
-            [$b['prev_start'], $b['prev_end']]
-        )->count();
+        $lines = fn () => DB::query()->fromSub($this->finance->lines($businessId, $period, $branchId), 'l');
 
-        // Batch 5: inventory value
-        $inventoryValue = (float) Inventory::join(
-            'products',
-            'products.id',
-            '=',
-            'inventory.product_id'
-        )
-            ->where('inventory.business_id', $businessId)
-            ->where('products.business_id', $businessId)
-            ->selectRaw(
-                'COALESCE(SUM(inventory.quantity * products.cost_price), 0) v'
-            )
-            ->value('v');
-
-        // Batch 6: low stock
-        $sub = DB::table('inventory')
-            ->select('product_id')
-            ->selectRaw('COALESCE(SUM(quantity), 0) AS stock')
-            ->where('business_id', $businessId)
-            ->groupBy('product_id');
-
-        $low = Product::where('products.status', 'active')
-            ->select('products.*')
-            ->selectRaw('COALESCE(inv.stock, 0) AS stock')
-            ->leftJoinSub($sub, 'inv', 'inv.product_id', '=', 'products.id')
-            ->whereRaw('COALESCE(inv.stock, 0) <= products.reorder_level')
-            ->orderBy('stock')
-            ->get();
-
-        // Batch 7: series, category, payment and top products
-        // PostgreSQL uses TO_CHAR instead of MySQL DATE_FORMAT.
-        $fmt = $b['mode'] === 'month'
-            ? 'YYYY-MM'
-            : ($b['mode'] === 'hour' ? 'YYYY-MM-DD"T"HH24' : 'YYYY-MM-DD');
-
-        $series = (clone $cur)
-            ->selectRaw("
-                TO_CHAR(created_at, '{$fmt}') AS d,
-                SUM(total) AS revenue,
-                COUNT(*) AS orders
-            ")
-            ->groupBy('d')
-            ->orderBy('d')
-            ->get()
-            ->map(fn ($r) => [
-                'date' => $r->d,
-                'revenue' => round((float) $r->revenue, 2),
-                'orders' => (int) $r->orders,
-            ]);
-
-        $byCategory = SaleItem::join(
-            'products',
-            'products.id',
-            '=',
-            'sale_items.product_id'
-        )
-            ->leftJoin(
-                'categories',
-                'categories.id',
-                '=',
-                'products.category_id'
-            )
-            ->where('products.business_id', $businessId)
-            ->where(function ($q) use ($businessId) {
-                $q->where('categories.business_id', $businessId)
-                    ->orWhereNull('categories.id');
-            })
-            ->whereIn('sale_items.sale_id', (clone $cur)->select('id'))
-            ->selectRaw("
-                COALESCE(categories.name, 'Other') AS name,
-                SUM(sale_items.line_total) AS value
-            ")
+        $byCategory = Numbers::cast($lines()
+            ->leftJoin('products', 'products.id', '=', 'l.product_id')
+            ->leftJoin('categories', 'categories.id', '=', 'products.category_id')
+            ->selectRaw("COALESCE(categories.name, 'Other') AS name, ROUND(SUM(l.net), 2) AS value")
             ->groupByRaw("COALESCE(categories.name, 'Other')")
             ->orderByDesc('value')
-            ->get();
+            ->get(), 'value');
 
-        $byPayment = DB::table('payments')
-            ->where('payable_type', Sale::class)
-            ->whereIn('payable_id', (clone $cur)->select('id'))
-            ->selectRaw('method AS name, SUM(amount) AS value')
-            ->groupBy('method')
-            ->orderByDesc('value')
-            ->get();
+        $topProducts = $this->finance->topProducts($businessId, $period, $branchId, 5);
 
-        $top = SaleItem::join(
-            'products',
-            'products.id',
-            '=',
-            'sale_items.product_id'
-        )
-            ->where('products.business_id', $businessId)
-            ->whereIn('sale_id', (clone $cur)->select('id'))
-            ->selectRaw("
-                sale_items.product_id AS id,
-                MAX(sale_items.name) AS name,
-                MAX(products.image) AS image,
-                SUM(sale_items.quantity) AS qty,
-                SUM(sale_items.line_total) AS revenue
-            ")
-            ->groupBy('sale_items.product_id')
-            ->orderByDesc('revenue')
-            ->limit(5)
-            ->get();
-
-        // Batch 8: recent orders
-        $recentOrders = Sale::with('customer:id,name', 'user:id,name')
+        $recentOrders = (clone $orders)
+            ->with('customer:id,name', 'user:id,name')
             ->withCount('items')
             ->latest()
+            ->latest('id')
             ->limit(6)
             ->get()
             ->map(fn ($o) => [
@@ -226,65 +94,66 @@ class DashboardService
                 'total' => (float) $o->total,
                 'status' => $o->status,
                 'payment_status' => $o->payment_status,
-                'customer_name' => $o->customer?->name,
+                'customer_name' => $o->customer_name ?? $o->customer?->name,
                 'user_name' => $o->user?->name,
                 'items_count' => (int) $o->items_count,
                 'created_at' => $o->created_at,
             ]);
 
+        $lowStock = $this->stock->low($businessId, $branchId);
+
         return [
             'kpis' => [
-                'revenue' => [
-                    'value' => round((float) $c->revenue, 2),
-                    'change' => $pct((float) $c->revenue, (float) $p->revenue),
-                ],
-                'orders' => [
-                    'value' => (int) $c->orders,
-                    'change' => $pct($c->orders, $p->orders),
-                ],
-                'avgOrder' => [
-                    'value' => round((float) $c->avg_order, 2),
-                    'change' => $pct((float) $c->avg_order, (float) $p->avg_order),
-                ],
-                'itemsSold' => [
-                    'value' => $unitsCur,
-                    'change' => $pct($unitsCur, $unitsPrev),
-                ],
+                'revenue' => $kpi('revenue'),
+                'orders' => $kpi('orders'),
+                'avgOrder' => $kpi('avgOrder'),
+                'itemsSold' => $kpi('units'),
                 'customers' => [
-                    'value' => $newCust,
-                    'change' => $pct($newCust, $prevCust),
+                    'value' => $customers,
+                    'change' => $change($customers, $previousCustomers),
                 ],
-                'grossProfit' => [
-                    'value' => round((float) $c->revenue - (float) $cogsData, 2),
-                    'change' => $pct(
-                        (float) $c->revenue - (float) $cogsData,
-                        (float) $p->revenue - $cogsPrev
-                    ),
-                ],
+                'grossProfit' => $kpi('grossProfit'),
+                'tax' => $kpi('tax'),
+                'refunds' => $kpi('refunds'),
                 'inventoryValue' => [
-                    'value' => round($inventoryValue, 2),
+                    'value' => $this->stock->summary($businessId, $branchId)['stockValue'],
                     'change' => null,
                 ],
                 'lowStock' => [
-                    'value' => $low->count(),
+                    'value' => (clone $lowStock)->count(),
                     'change' => null,
                 ],
-                'completedOrders' => [
-                    'value' => (int) ($statuses->completed ?? 0),
-                ],
-                'pendingOrders' => [
-                    'value' => (int) ($statuses->pending ?? 0),
-                ],
-                'cancelledOrders' => [
-                    'value' => (int) ($statuses->cancelled ?? 0),
-                ],
+                'completedOrders' => ['value' => (int) ($statuses->completed ?? 0)],
+                'pendingOrders' => ['value' => (int) ($statuses->pending ?? 0)],
+                'cancelledOrders' => ['value' => (int) ($statuses->cancelled ?? 0)],
             ],
-            'series' => $series,
+            'series' => $this->finance->series($businessId, $period, $branchId)
+                ->map(fn ($row) => ['date' => $row['date'], 'revenue' => $row['revenue'], 'orders' => $row['orders']]),
             'byCategory' => $byCategory,
-            'byPayment' => $byPayment,
-            'topProducts' => $top,
+            'byPayment' => $this->finance->payments($businessId, $period, $branchId)
+                ->map(fn ($row) => ['name' => $row['method'], 'value' => $row['amount']]),
+            'topProducts' => $topProducts,
             'recentOrders' => $recentOrders,
-            'lowStockProducts' => $low->take(6)->values(),
+            // Only the 6 rows and the columns that the page shows.
+            'lowStockProducts' => $lowStock
+                ->select('products.id', 'products.name', 'products.sku', 'products.unit', 'products.image', 'products.reorder_level')
+                ->selectRaw('COALESCE(inv.stock, 0) AS stock')
+                ->orderBy('stock')
+                ->orderBy('products.id')
+                ->limit(6)
+                ->get(),
         ];
+    }
+
+    /** With a branch: new customers who have an order in that branch. */
+    private function newCustomers(int $businessId, array $period, ?int $branchId): int
+    {
+        return Customer::withoutGlobalScopes()
+            ->where('customers.business_id', $businessId)
+            ->whereBetween('customers.created_at', [$period['start'], $period['end']])
+            ->when($branchId !== null, fn ($q) => $q->whereExists(fn ($e) => $e->selectRaw('1')->from('sales')
+                ->whereColumn('sales.customer_id', 'customers.id')
+                ->where('sales.branch_id', $branchId)))
+            ->count();
     }
 }

@@ -7,6 +7,8 @@ use App\Http\Requests\InventoryTransferRequest;
 use App\Models\InventoryTransfer;
 use App\Services\InventoryTransferService;
 use App\Support\ApiResponse;
+use App\Support\BusinessTime;
+use App\Support\Search;
 use Illuminate\Http\Request;
 
 class InventoryTransferController extends Controller
@@ -50,7 +52,7 @@ class InventoryTransferController extends Controller
         $search = trim($filters['search'] ?? '');
 
         if ($search !== '') {
-            $query->where('reference', 'like', "%{$search}%");
+            Search::apply($query, ['reference', 'note'], $search);
         }
 
         foreach ([
@@ -65,21 +67,7 @@ class InventoryTransferController extends Controller
             }
         }
 
-        if (!empty($filters['from'])) {
-            $query->whereDate(
-                'transferred_at',
-                '>=',
-                $filters['from']
-            );
-        }
-
-        if (!empty($filters['to'])) {
-            $query->whereDate(
-                'transferred_at',
-                '<=',
-                $filters['to']
-            );
-        }
+        BusinessTime::whereDays($query, 'transferred_at', $filters['from'] ?? null, $filters['to'] ?? null);
 
         $sortBy = $filters['sort_by'] ?? 'created_at';
         $sortDirection = $filters['sort_dir'] ?? 'desc';
@@ -89,8 +77,7 @@ class InventoryTransferController extends Controller
 
         return ApiResponse::paginated(
             $query->paginate($perPage)->through(
-                fn (InventoryTransfer $transfer) =>
-                    $this->serialize($transfer)
+                fn (InventoryTransfer $transfer) => $this->serialize($transfer)
             )
         );
     }
@@ -118,6 +105,8 @@ class InventoryTransferController extends Controller
     public function store(InventoryTransferRequest $request)
     {
         $user = $request->user();
+        // Stock can only be sent from the own branch. The other branch may be any active branch.
+        $user->assertBranch((int) $request->validated('from_branch_id'));
 
         $transfer = $this->transferService->transfer(
             $request->validated(),

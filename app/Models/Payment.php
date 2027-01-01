@@ -2,15 +2,15 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\BelongsToBranch;
 use App\Models\Concerns\BelongsToBusiness;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 
 class Payment extends Model
 {
+    use BelongsToBranch;
     use BelongsToBusiness;
 
     protected $table = 'payments';
@@ -31,16 +31,14 @@ class Payment extends Model
         'transaction_hash',
 
         'status',
-        'qr_data',
-        'qr_reference',
-        'qr_md5',
-        'receipt_image',
-
         'paid_at',
-        'expired_at',
         'reviewed_at',
         'reviewed_by',
         'review_notes',
+
+        // The columns qr_*, receipt_image, expired_at, last_checked_at and
+        // final_checked_at belong to old Bakong KHQR payments. They are history:
+        // the application reads them, but never fills them again.
     ];
 
     protected $casts = [
@@ -53,6 +51,16 @@ class Payment extends Model
         'expired_at' => 'datetime',
         'reviewed_at' => 'datetime',
     ];
+
+    /** A payment has the branch of its order or purchase. */
+    public function limitToBranch(Builder $query, int $branchId): void
+    {
+        $query->where(fn (Builder $q) => $q
+            ->where(fn (Builder $w) => $w->where('payments.payable_type', Sale::class)->whereExists(fn ($e) => $e
+                ->selectRaw('1')->from('sales')->whereColumn('sales.id', 'payments.payable_id')->where('sales.branch_id', $branchId)))
+            ->orWhere(fn (Builder $w) => $w->where('payments.payable_type', Purchase::class)->whereExists(fn ($e) => $e
+                ->selectRaw('1')->from('purchases')->whereColumn('purchases.id', 'payments.payable_id')->where('purchases.branch_id', $branchId))));
+    }
 
     public function payable(): MorphTo
     {

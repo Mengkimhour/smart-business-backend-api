@@ -1,0 +1,207 @@
+# Production on one server. Nothing here is for development; compose.yaml is.
+#   docker compose -f compose.production.yaml --env-file .env.production up -d
+# All steps: docs/DEPLOYMENT.md
+name: sbs
+
+x-logging: &logging
+    driver: json-file
+    options: { max-size: 10m, max-file: '5' }
+
+x-service: &service
+    restart: unless-stopped
+    logging: *logging
+    security_opt: ['no-new-privileges:true']
+
+x-app: &app
+    <<: *service
+    image: sbs-api:${RELEASE:-latest}
+    cap_drop: [ALL]
+    env_file: [{ path: '${ENV_FILE:-.env.production}', required: true }]
+    environment: &app-environment
+        APP_ENV: production
+        APP_DEBUG: 'false'
+        DB_CONNECTION: pgsql
+        DB_HOST: postgres
+        DB_PORT: '5432'
+        CACHE_DRIVER: database
+        QUEUE_CONNECTION: database
+        LOG_CHANNEL: stderr
+        # nginx speaks FastCGI and already passes on the real address of the visitor
+        TRUSTED_PROXIES: ''
+        # The application does not need the password of the database administrator
+        POSTGRES_ADMIN_PASSWORD: ''
+        PHP_MAX_CHILDREN: '${PHP_MAX_CHILDREN:-12}'
+    volumes: ['uploads:/var/www/html/storage/app']
+    networks: [app, data]
+    # A name lookup ends after 2 seconds instead of 5. Without it every request waits while the database is away.
+    dns_opt: ['timeout:2', 'attempts:2']
+    depends_on:
+        migrate: { condition: service_completed_successfully }
+        postgres: { condition: service_healthy }
+
+services:
+    # nginx: the only service that the internet can reach. Serves the web page and the uploaded images.
+    web:
+        <<: *service
+        image: sbs-web:${RELEASE:-latest}
+        build:
+            context: ${FRONTEND_PATH:-../smart-business-frontend}
+            dockerfile: docker/Dockerfile
+        cap_drop: [ALL]
+        cap_add: [CHOWN, SETGID, SETUID, NET_BIND_SERVICE]
+        environment:
+            SBS_DOMAIN: ${DOMAIN:?Set DOMAIN}
+            SBS_TLS: ${TLS:-on}
+            SBS_HSTS_SECONDS: ${HSTS_SECONDS:-0}
+            SBS_TRUSTED_PROXY_NETWORKS: ${TRUSTED_PROXY_NETWORKS:-}
+        ports:
+            - '${HTTP_PORT:-80}:80'
+            - '${HTTPS_PORT:-443}:443'
+        volumes:
+            - uploads:/srv/uploads:ro
+            - certificates:/etc/letsencrypt:ro
+            - acme:/var/www/acme:ro
+        networks: [app]
+        depends_on:
+            app: { condition: service_healthy }
+        healthcheck:
+            test: [CMD, wget, -qO-, 'http://127.0.0.1:8081/']
+            interval: 15s
+            timeout: 5s
+            retries: 3
+            start_period: 10s
+        stop_signal: SIGQUIT
+        stop_grace_period: 35s
+        deploy: { resources: { limits: { cpus: '1', memory: 128M, pids: 200 } } }
+
+    app:
+        <<: *app
+        build: { context: ., dockerfile: docker/production/Dockerfile, target: production }
+        command: [web]
+        healthcheck:
+            test: [CMD, sbs-healthcheck, web]
+            interval: 15s
+            timeout: 6s
+            retries: 3
+            start_period: 30s
+        stop_signal: SIGQUIT
+        stop_grace_period: 30s
+        deploy: { resources: { limits: { cpus: '2', memory: 1G, pids: 200 } } }
+
+    # Sends the emails
+    queue:
+        <<: *app
+        command: [queue]
+        healthcheck: &worker-health
+            test: [CMD, sbs-healthcheck, queue]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 30s
+        # Longer than the 60 seconds of one job, so an email is never cut off
+        stop_grace_period: 75s
+        deploy: { resources: { limits: { cpus: '0.5', memory: 256M, pids: 50 } } }
+
+    scheduler:
+        <<: *app
+        command: [scheduler]
+        healthcheck:
+            <<: *worker-health
+            test: [CMD, sbs-healthcheck, scheduler]
+            start_period: 90s
+        stop_grace_period: 30s
+        deploy: { resources: { limits: { cpus: '0.5', memory: 256M, pids: 50 } } }
+
+    # Runs once at every start and ends. The other services wait for it.
+    migrate:
+        <<: *app
+        command: [migrate]
+        restart: 'no'
+        depends_on:
+            postgres: { condition: service_healthy }
+
+    # No port: only the services in the network "data" can reach it, and this network has no internet
+    postgres:
+        <<: *service
+        image: postgres:16-alpine
+        environment:
+            POSTGRES_USER: postgres
+            POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Set POSTGRES_ADMIN_PASSWORD}
+            POSTGRES_INITDB_ARGS: --data-checksums --auth-host=scram-sha-256
+            APP_DB_USER: ${DB_USERNAME:-sbs_app}
+            APP_DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
+            APP_DB_NAME: ${DB_DATABASE:-sbs}
+        volumes:
+            - database:/var/lib/postgresql/data
+            - ./docker/production/postgres:/docker-entrypoint-initdb.d:ro
+        networks: [data]
+        shm_size: 128m
+        healthcheck:
+            # Over the network, because the first start already answers on the local socket while it is not ready
+            test: [CMD-SHELL, 'pg_isready -q -h 127.0.0.1 -U postgres -d "$$APP_DB_NAME"']
+            interval: 10s
+            timeout: 5s
+            retries: 5
+            start_period: 30s
+        # Writes everything to the disk before it stops
+        stop_signal: SIGINT
+        stop_grace_period: 60s
+        deploy: { resources: { limits: { cpus: '2', memory: 1G, pids: 200 } } }
+
+    backup:
+        <<: *service
+        image: sbs-backup:${RELEASE:-latest}
+        build: { context: docker/production/backup }
+        cap_drop: [ALL]
+        # Reads the uploaded files, which belong to the user of PHP
+        cap_add: [DAC_OVERRIDE]
+        environment: &backup-environment
+            PGHOST: postgres
+            PGUSER: postgres
+            PGPASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Set POSTGRES_ADMIN_PASSWORD}
+            PGDATABASE: ${DB_DATABASE:-sbs}
+            APP_DB_USER: ${DB_USERNAME:-sbs_app}
+            TZ: ${BUSINESS_TIMEZONE:-Asia/Phnom_Penh}
+            BACKUP_TIME: ${BACKUP_TIME:-02:00}
+            BACKUP_KEEP_DAILY: ${BACKUP_KEEP_DAILY:-7}
+            BACKUP_KEEP_WEEKLY: ${BACKUP_KEEP_WEEKLY:-4}
+            BACKUP_KEEP_MONTHLY: ${BACKUP_KEEP_MONTHLY:-3}
+            BACKUP_REMOTE: ${BACKUP_REMOTE:-}
+        volumes:
+            - ${BACKUP_PATH:-/var/backups/sbs}:/backups
+            - uploads:/uploads:ro
+            - ${RCLONE_CONFIG_FILE:-/dev/null}:/run/secrets/rclone.conf:ro
+        # "app" only for the copy to another computer
+        networks: [data, app]
+        depends_on:
+            postgres: { condition: service_healthy }
+        healthcheck:
+            test: [CMD, check.sh]
+            interval: 5m
+            timeout: 5s
+            retries: 2
+            start_period: 5m
+        stop_grace_period: 30s
+        deploy: { resources: { limits: { cpus: '1', memory: 256M, pids: 50 } } }
+
+    # Only with TLS=on: docker compose ... --profile tls up -d
+    certbot:
+        <<: *service
+        image: certbot/certbot:latest
+        profiles: [tls]
+        entrypoint: [/bin/sh, -c, 'trap exit TERM; while :; do certbot renew --webroot -w /var/www/acme --quiet; sleep 12h & wait $$!; done']
+        volumes:
+            - certificates:/etc/letsencrypt
+            - acme:/var/www/acme
+        networks: [app]
+        deploy: { resources: { limits: { cpus: '0.5', memory: 128M, pids: 50 } } }
+
+networks:
+    app:
+    data: { internal: true }
+
+volumes:
+    database:
+    uploads:
+    certificates:
+    acme:

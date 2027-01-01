@@ -20,7 +20,7 @@ return new class extends Migration
             ->where('name', 'bakong.update')
             ->value('id');
 
-        if (!$permissionId) {
+        if (! $permissionId) {
             throw new RuntimeException(
                 'Unable to create or find the bakong.update permission.'
             );

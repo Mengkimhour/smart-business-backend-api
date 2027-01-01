@@ -10,21 +10,15 @@ class PreferenceService
 {
     public const ALLOWED_PREFIX = ['sbs.', 'theme', 'language', 'currency'];
 
+    /** Nested by the dots in the key: "sbs.dashboard" is returned as {"sbs": {"dashboard": ...}}. */
     public function all(User $user): array
     {
-        $prefs = $user->preferences()->pluck('value', 'key')->all();
         $nested = [];
-        foreach ($prefs as $key => $value) {
-            $keys = explode('.', $key);
-            $ref = &$nested;
-            foreach ($keys as $k) {
-                if (!isset($ref[$k]) || !is_array($ref[$k])) {
-                    $ref[$k] = [];
-                }
-                $ref = &$ref[$k];
-            }
-            $ref = $value;
+
+        foreach ($user->preferences()->orderBy('key')->pluck('value', 'key') as $key => $value) {
+            data_set($nested, $key, $value);
         }
+
         return $nested;
     }
 

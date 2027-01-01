@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+!.env.production.example
 
 # Dependencies
 /vendor/
@@ -18,19 +19,14 @@ test_permissions2.php
 *.sql
 compose.mysql.backup.yaml
 
-# Logs
-/storage/logs/*
-/storage/framework/cache/*
-/storage/framework/sessions/*
-/storage/framework/views/*
-
-# Laravel generated files
-/bootstrap/cache/*.php
+# Runtime files: storage/ and bootstrap/cache/ have their own .gitignore
+# placeholder files, so the folders exist after a fresh clone.
+/public/storage
 .phpunit.result.cache
 
 # Backup files
 *.bak
 
-# Uploaded KHQR images
+# Old payment images from the time of Bakong KHQR (customer data)
 /storage/app/public/khqr/
 /storage/app/public/khqr-receipts/

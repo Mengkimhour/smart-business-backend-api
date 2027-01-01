@@ -18,6 +18,7 @@ class ApiResponse
     {
         $p = $paginator instanceof ResourceCollection ? $paginator->resource : $paginator;
         $items = $paginator instanceof ResourceCollection ? $paginator->collection : $p->items();
+
         return response()->json([
             'success' => true,
             'message' => $message,
@@ -29,7 +30,10 @@ class ApiResponse
     public static function error(string $message, int $status = 400, ?array $errors = null): JsonResponse
     {
         $body = ['success' => false, 'message' => $message];
-        if ($errors) $body['errors'] = $errors;
+        if ($errors) {
+            $body['errors'] = $errors;
+        }
+
         return response()->json($body, $status);
     }
 }

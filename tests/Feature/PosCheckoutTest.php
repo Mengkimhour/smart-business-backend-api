@@ -3,70 +3,38 @@
 namespace Tests\Feature;
 
 use App\Models\Product;
+use App\Models\Refund;
 use App\Models\Sale;
 use Tests\TestCase;
 
 class PosCheckoutTest extends TestCase
 {
-    public function test_pending_qr_checkout_response_includes_payment_id(): void
+    public function test_checkout_response_includes_payment_id(): void
     {
         $this->actingAsRole('sokha@sbs.com');
-
         $product = Product::where('sku', 'SKU-1004')->firstOrFail();
 
         $checkout = $this->postJson('/api/v1/pos/checkout', [
-            'items' => [
-                [
-                    'product_id' => $product->id,
-                    'qty' => 1,
-                ],
-            ],
-            'payment_method' => 'qr',
-            'currency' => 'USD',
-        ]);
+            'items' => [['product_id' => $product->id, 'qty' => 1]], 'payment_method' => 'card', 'currency' => 'USD',
+        ])->assertCreated();
 
-        $checkout->assertCreated();
-
-        $sale = Sale::findOrFail($checkout->json('data.id'));
-        $payment = $sale->payments()->firstOrFail();
-
-        $checkout->assertJsonPath(
-            'data.payment_id',
-            $payment->id
-        );
+        $payment = Sale::findOrFail($checkout->json('data.id'))->payments()->sole();
+        $checkout->assertJsonPath('data.payment_id', $payment->id)->assertJsonPath('data.payment_record_status', 'paid');
     }
 
-    public function test_orders_list_returns_correct_qr_payment_method(): void
+    public function test_orders_list_returns_correct_payment_method(): void
     {
         $this->actingAsRole('sokha@sbs.com');
-
         $product = Product::where('sku', 'SKU-1004')->firstOrFail();
 
-        $checkout = $this->postJson('/api/v1/pos/checkout', [
-            'items' => [
-                [
-                    'product_id' => $product->id,
-                    'qty' => 1,
-                ],
-            ],
-            'payment_method' => 'qr',
-            'currency' => 'USD',
-        ]);
+        foreach (['cash', 'card', 'bank_transfer'] as $method) {
+            $id = $this->postJson('/api/v1/pos/checkout', [
+                'items' => [['product_id' => $product->id, 'qty' => 1]], 'payment_method' => $method, 'currency' => 'USD',
+            ])->assertCreated()->json('data.id');
 
-        $checkout->assertCreated();
-
-        $saleId = $checkout->json('data.id');
-
-        $orders = $this->getJson('/api/v1/orders');
-
-        $orders->assertOk();
-
-        $order = collect($orders->json('data'))
-            ->firstWhere('id', $saleId);
-
-        $this->assertNotNull($order);
-
-        $this->assertSame('qr', $order['payment_method']);
+            $order = collect($this->getJson('/api/v1/orders')->assertOk()->json('data'))->firstWhere('id', $id);
+            $this->assertSame($method, $order['payment_method']);
+        }
     }
 
     public function test_checkout_recomputes_totals_updates_stock_and_snapshots_rate(): void
@@ -212,18 +180,20 @@ class PosCheckoutTest extends TestCase
             (float) Product::find($product->id)->stock
         );
 
-        // First cancellation restores stock and refunds payment.
+        // First cancellation restores stock and records the refund. A card refund needs a
+        // confirmation with the bank reference before the payment counts as returned.
         $this->patchJson("/api/v1/orders/{$id}", [
             'status' => 'cancelled',
+            'reason' => 'Wrong order',
         ])
             ->assertOk()
             ->assertJsonPath('data.status', 'cancelled')
             ->assertJsonPath('data.payment_status', 'refunded');
 
-        $this->assertSame(
-            'refunded',
-            $payment->fresh()->status
-        );
+        $refund = Refund::where('sale_id', $id)->sole();
+        $this->assertSame(['recorded', 'paid'], [$refund->status, $payment->fresh()->status]);
+        $this->postJson("/api/v1/refunds/{$refund->id}/confirm", ['external_reference' => 'BANK-1'])->assertOk();
+        $this->assertSame('refunded', $payment->fresh()->status);
 
         $this->assertSame(
             $before,
@@ -233,6 +203,7 @@ class PosCheckoutTest extends TestCase
         // Second cancellation must not restore stock or alter refund.
         $this->patchJson("/api/v1/orders/{$id}", [
             'status' => 'cancelled',
+            'reason' => 'Wrong order',
         ])
             ->assertOk()
             ->assertJsonPath('data.status', 'cancelled')

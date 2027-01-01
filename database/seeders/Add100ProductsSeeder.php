@@ -3,18 +3,27 @@
 namespace Database\Seeders;
 
 use App\Models\Brand;
+use App\Models\Business;
 use App\Models\Category;
-use App\Models\Inventory;
 use App\Models\Product;
 use App\Models\Supplier;
+use App\Services\InventoryService;
 use Illuminate\Database\Seeder;
 
 class Add100ProductsSeeder extends Seeder
 {
     public function run(): void
     {
-        $businessId = 1;
-        $branchId = 1;
+        DemoStock::onlyForDemo();
+        $business = Business::query()->orderBy('id')->first();
+        $branchId = $business?->branches()->orderBy('id')->value('id');
+
+        // Run only once: the last demo product already exists on the second run.
+        if (! $branchId || Product::withoutGlobalScopes()->where('business_id', $business->id)->where('name', 'Pet Treats 200g')->exists()) {
+            return;
+        }
+
+        $businessId = $business->id;
 
         $categories = Category::where('business_id', $businessId)->pluck('id', 'name');
         $suppliers = Supplier::where('business_id', $businessId)->pluck('id', 'name');
@@ -115,7 +124,7 @@ class Add100ProductsSeeder extends Seeder
             'Whiskas' => 'https://www.whiskas.com',
         ];
         foreach ($brandLogos as $bn => $logo) {
-            if (!isset($brands[$bn])) {
+            if (! isset($brands[$bn])) {
                 $b = Brand::create(['business_id' => $businessId, 'name' => $bn, 'description' => "$bn products", 'logo' => $logo, 'website' => $brandWebsites[$bn] ?? null, 'status' => 'active']);
                 $brands[$bn] = $b->id;
             }
@@ -266,8 +275,8 @@ class Add100ProductsSeeder extends Seeder
         $created = 0;
         foreach ($products as $i => $p) {
             [$name, $catName, $brandName, $supplierName, $cost, $price, $stock, $reorder, $unit, $image, $description] = $p;
-            $sku = 'SKU-' . str_pad((string) ($startNum + $i), 4, '0', STR_PAD_LEFT);
-            $barcode = '885' . str_pad((string) (3000000 + $i * 4523), 10, '0', STR_PAD_LEFT);
+            $sku = 'SKU-'.str_pad((string) ($startNum + $i), 4, '0', STR_PAD_LEFT);
+            $barcode = '885'.str_pad((string) (3000000 + $i * 4523), 10, '0', STR_PAD_LEFT);
 
             $product = Product::create([
                 'business_id' => $businessId,
@@ -287,16 +296,13 @@ class Add100ProductsSeeder extends Seeder
                 'status' => 'active',
             ]);
 
-            Inventory::create([
-                'business_id' => $businessId,
-                'branch_id' => $branchId,
-                'product_id' => $product->id,
-                'quantity' => $stock,
-            ]);
+            if ($stock > 0) {
+                app(InventoryService::class)->move($product, $branchId, (string) $stock, 'in', 'Opening stock', null, null);
+            }
 
             $created++;
         }
 
-        $this->command?->info("Created {$created} new products ({$startNum}–" . ($startNum + $created - 1) . ") with inventory, images, and descriptions.");
+        $this->command?->info("Created {$created} new products ({$startNum}–".($startNum + $created - 1).') with inventory, images, and descriptions.');
     }
 }

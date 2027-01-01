@@ -2,8 +2,8 @@
 
 namespace Tests\Feature;
 
-use Tests\TestCase;
 use Laravel\Sanctum\PersonalAccessToken;
+use Tests\TestCase;
 
 class LogoutDebugTest extends TestCase
 {

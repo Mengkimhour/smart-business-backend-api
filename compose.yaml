@@ -1,5 +1,13 @@
+# Development only. The server uses compose.production.yaml.
+x-service: &service
+    restart: unless-stopped
+    logging:
+        driver: json-file
+        options: { max-size: 10m, max-file: '3' }
+
 services:
     laravel.test:
+        <<: *service
         build:
             context: ./vendor/laravel/sail/runtimes/8.5
             dockerfile: Dockerfile
@@ -33,6 +41,7 @@ services:
                 condition: service_healthy
 
     scheduler:
+        <<: *service
         image: sail-8.5/app
         working_dir: /var/www/html
         command: php artisan schedule:work
@@ -51,11 +60,46 @@ services:
             postgres:
                 condition: service_healthy
 
+    # Sends the emails. Without it they wait in the "jobs" table and nothing is lost.
+    queue:
+        <<: *service
+        image: sail-8.5/app
+        working_dir: /var/www/html
+        command: bash docker/queue-worker.sh
+
+        environment:
+            WWWUSER: '${WWWUSER:-1337}'
+            LARAVEL_SAIL: 1
+            # Start the worker again when the code or .env changes. For development only.
+            QUEUE_WATCH: '${QUEUE_WATCH:-1}'
+
+        volumes:
+            - '.:/var/www/html'
+
+        networks:
+            - sail
+
+        depends_on:
+            postgres:
+                condition: service_healthy
+
+        # Longer than the 60 seconds that one job may take, so an email is never cut off.
+        stop_grace_period: 75s
+
+        healthcheck:
+            test: ['CMD', 'pgrep', '-f', 'artisan queue:work']
+            interval: 15s
+            timeout: 5s
+            retries: 3
+            start_period: 20s
+
     postgres:
+        <<: *service
         image: 'postgres:16'
 
         ports:
-            - '${FORWARD_DB_PORT:-5433}:5432'
+            # Only this computer, not the whole network, because the password of a test database is often simple
+            - '127.0.0.1:${FORWARD_DB_PORT:-5433}:5432'
 
         environment:
             POSTGRES_DB: '${DB_DATABASE}'

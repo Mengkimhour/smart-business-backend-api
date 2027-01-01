@@ -5,8 +5,8 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\PaymentResource;
 use App\Models\Payment;
-use App\Models\User;
-use App\Services\Bakong\MockPaymentConfirmationService;
+use App\Models\Sale;
+use App\Services\UnresolvedPaymentService;
 use App\Support\ApiResponse;
 use Illuminate\Http\Request;
 
@@ -19,10 +19,18 @@ class PaymentController extends Controller
     {
         $user = request()->user();
 
+        $filters = request()->validate([
+            'status' => ['nullable', 'in:all,pending,paid,expired,refunded,cancelled,needs_review'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+        ]);
+
         $payments = Payment::query()
+            ->with('payable')
             ->where('business_id', $user->business_id)
+            ->when(($filters['status'] ?? 'all') !== 'all', fn ($q) => $q->where('status', $filters['status']))
             ->latest()
-            ->paginate(15);
+            ->orderByDesc('id')
+            ->paginate($filters['per_page'] ?? 15);
 
         return ApiResponse::paginated(
             PaymentResource::collection($payments)
@@ -45,44 +53,45 @@ class PaymentController extends Controller
         );
     }
 
-    /**
-     * Simulate a successful mock QR payment.
-     */
-    public function mockConfirm(
-        int $id,
-        Request $request,
-        MockPaymentConfirmationService $confirmation
-    ) {
-        // Mock confirmation is only allowed in local/testing
-        // environments when the configured Bakong driver is mock.
-        if (
-            ! app()->environment('local', 'testing')
-            || config('services.bakong.driver') !== 'mock'
-        ) {
-            abort(404);
-        }
-
-        $user = $request->user();
-
-        abort_unless($user instanceof User, 401);
-
-        // Only allow access to payments belonging to this business.
-        $payment = Payment::query()
-            ->where('business_id', $user->business_id)
-            ->findOrFail($id);
-
-        $result = $confirmation->confirm($payment->id, $user);
-
-        return ApiResponse::success([
-            'payment' => new PaymentResource($result['payment']),
-            'sale' => [
-                'id' => $result['sale']->id,
-                'number' => $result['sale']->number,
-                'status' => $result['sale']->status,
-                'payment_status' => $result['sale']->payment_status,
-            ],
-            'already_confirmed' => $result['already_confirmed'],
-            'expired' => $result['expired'],
+    /** A manager approves or rejects an old QR payment that has no final result. No bank is asked. */
+    public function review(int $id, Request $request, UnresolvedPaymentService $payments)
+    {
+        $data = $request->validate([
+            'decision' => ['required', 'in:approve,reject'],
+            'reference' => ['required_if:decision,approve', 'nullable', 'string', 'max:80'],
+            'note' => ['required', 'string', 'max:500'],
         ]);
+        $approve = $data['decision'] === 'approve';
+
+        abort_unless(
+            $request->user()->hasPermission($approve ? 'payments.approve' : 'payments.reject'),
+            403,
+            'You do not have permission to perform this action.'
+        );
+
+        $payment = $payments->review(
+            $this->oldQrPayment($id), $request->user(), $approve, $data['reference'] ?? null, $data['note']
+        );
+
+        return ApiResponse::success($this->withSale($payment), $approve ? 'Payment approved' : 'Payment rejected');
+    }
+
+    private function oldQrPayment(int $id): Payment
+    {
+        return Payment::query()
+            ->where('business_id', request()->user()->business_id)
+            ->where('method', UnresolvedPaymentService::HISTORICAL_METHOD)
+            ->where('payable_type', Sale::class)
+            ->findOrFail($id);
+    }
+
+    private function withSale(Payment $payment): array
+    {
+        $sale = Sale::query()->findOrFail($payment->payable_id);
+
+        return [
+            'payment' => new PaymentResource($payment),
+            'sale' => $sale->only('id', 'number', 'status', 'payment_status'),
+        ];
     }
 }

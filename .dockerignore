@@ -1,0 +1,20 @@
+# Nothing in here may reach an image: secrets, data of this computer, and files that only slow the build down.
+.env
+.env.*
+.git
+.github
+vendor
+node_modules
+storage/app/public/*
+storage/app/private/*
+storage/framework/cache/data/*
+storage/framework/sessions/*
+storage/framework/views/*
+storage/framework/testing/*
+storage/logs/*
+bootstrap/cache/*.php
+public/storage
+.phpunit.result.cache
+*.dump
+*.sql
+*.tar.gz

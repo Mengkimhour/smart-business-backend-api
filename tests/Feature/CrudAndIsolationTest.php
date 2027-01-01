@@ -17,8 +17,11 @@ class CrudAndIsolationTest extends TestCase
         $this->assertSame('low_stock', $created['stock_status']);
         $this->getJson('/api/v1/products?search=Test%20Item&per_page=5')->assertOk()->assertJsonPath('meta.total', 1);
         $this->putJson("/api/v1/products/{$created['id']}", ['name' => 'Test Item 2', 'sku' => 'SKU-T1', 'cost_price' => 1, 'selling_price' => 3])->assertOk()->assertJsonPath('data.name', 'Test Item 2');
-        $this->deleteJson("/api/v1/products/{$created['id']}")->assertOk();
-        $this->getJson("/api/v1/products/{$created['id']}")->assertStatus(404)->assertJsonPath('message', 'Resource not found.');
+        // The opening stock is a stock movement, so this product can only be archived.
+        $this->deleteJson("/api/v1/products/{$created['id']}")->assertStatus(409);
+        $unused = $this->postJson('/api/v1/products', ['name' => 'Unused', 'sku' => 'SKU-T2', 'cost_price' => 1, 'selling_price' => 2])->assertCreated()->json('data.id');
+        $this->deleteJson("/api/v1/products/{$unused}")->assertOk();
+        $this->getJson("/api/v1/products/{$unused}")->assertStatus(404)->assertJsonPath('message', 'Resource not found.');
     }
 
     public function test_business_isolation_hides_other_tenants_data(): void

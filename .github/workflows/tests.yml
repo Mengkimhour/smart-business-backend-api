@@ -1,0 +1,124 @@
+name: Backend
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with: { php-version: '8.5', extensions: 'pdo_pgsql, mbstring, intl, gd, bcmath, zip', coverage: none }
+      - run: composer validate --strict --no-check-publish
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Syntax of every PHP file
+        run: git ls-files '*.php' | xargs -P4 -n1 php -l | (! grep -v '^No syntax errors')
+      - name: Code style
+        run: vendor/bin/pint --test
+      - name: Known vulnerabilities
+        run: composer audit --locked
+      - name: Shell scripts
+        run: git ls-files '*.sh' | xargs shellcheck --severity=warning
+
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: sail
+          POSTGRES_PASSWORD: test-only
+          POSTGRES_DB: sbs_feature_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U sail -d sbs_feature_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+
+    # Real environment values win over phpunit.xml
+    env:
+      DB_CONNECTION: pgsql
+      DB_HOST: 127.0.0.1
+      DB_USERNAME: sail
+      DB_PASSWORD: test-only
+      PGPASSWORD: test-only
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with: { php-version: '8.5', extensions: 'pdo_pgsql, mbstring, intl, gd, bcmath, zip, pcntl, posix', coverage: none }
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Create the application key
+        run: echo "APP_KEY=base64:$(openssl rand -base64 32)" >> "$GITHUB_ENV"
+
+      - name: Migrations run, go back and run again on an empty database
+        env: { APP_ENV: local, DB_DATABASE: sbs_migrations, CACHE_DRIVER: array }
+        run: |
+          createdb -h 127.0.0.1 -U sail sbs_migrations
+          php artisan migrate --force
+          php artisan migrate:rollback --force
+          php artisan migrate --seed --force
+
+      - name: Every cache command works
+        env: { APP_ENV: production, CACHE_DRIVER: array }
+        run: |
+          for command in config:cache route:cache event:cache view:cache; do php artisan "$command"; done
+          php artisan optimize:clear
+
+      - name: Feature tests
+        run: vendor/bin/phpunit
+
+      - name: Concurrency tests
+        run: |
+          createdb -h 127.0.0.1 -U sail sbs_concurrency_isolated_test
+          vendor/bin/phpunit -c phpunit.concurrency.xml
+
+  # The images and the Compose file of the server. nginx belongs to the frontend project.
+  infrastructure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Settings that exist only in this run
+        run: |
+          mkdir -p "$RUNNER_TEMP/backups"
+          sed -e "s|^APP_KEY=.*|APP_KEY=base64:$(openssl rand -base64 32)|" \
+              -e "s|^DB_PASSWORD=.*|DB_PASSWORD=$(openssl rand -hex 24)|" \
+              -e "s|^POSTGRES_ADMIN_PASSWORD=.*|POSTGRES_ADMIN_PASSWORD=$(openssl rand -hex 24)|" \
+              -e 's|^MAIL_MAILER=.*|MAIL_MAILER=log|' \
+              -e "s|^BACKUP_PATH=.*|BACKUP_PATH=$RUNNER_TEMP/backups|" \
+              .env.production.example > .env.production
+      - run: docker compose --env-file .env.example config --quiet
+      - run: docker compose -f compose.production.yaml --env-file .env.production config --quiet
+      - run: docker compose -f compose.production.yaml --env-file .env.production build app backup
+      - name: Start everything except nginx and read a backup back
+        run: |
+          stack() { docker compose -f compose.production.yaml --env-file .env.production "$@"; }
+          stack up -d --wait --wait-timeout 180 postgres app queue scheduler backup || { stack ps -a; stack logs --tail 50; exit 1; }
+          stack exec -T app sbs-healthcheck web
+          stack exec -T backup backup.sh
+          newest=$(stack exec -T backup ls /backups/daily | tail -n 1)
+          stack exec -T backup restore.sh verify "daily/$newest"
+      - name: Extra backups do not push out older days, and a second copy is compared
+        run: |
+          docker compose -f compose.production.yaml --env-file .env.production exec -T -e BACKUP_DIR=/tmp/keep -e BACKUP_REMOTE=:local:/tmp/second backup sh -eu -c '
+            for day in 01 02 03 04 05 06 07 08; do mkdir -p "/tmp/keep/daily/2020-01-${day}_020000"; done
+            for month in 01 02 03; do mkdir -p "/tmp/keep/monthly/2020-${month}-01_020000"; done
+            for i in 1 2 3 4; do backup.sh; sleep 1; done
+            test "$(ls /tmp/keep/daily | cut -c1-10 | sort -u | wc -l)" = 7
+            test "$(ls /tmp/keep/daily | wc -l)" = 10
+            test "$(ls /tmp/keep/monthly | wc -l)" = 3
+            test "$(ls /tmp/second | wc -l)" = 4'
+      - if: always()
+        run: docker compose -f compose.production.yaml --env-file .env.production down --volumes

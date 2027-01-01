@@ -43,7 +43,7 @@ return new class extends Migration
             ->where('name', 'inventory.transfer')
             ->value('id');
 
-        if (!$permissionId) {
+        if (! $permissionId) {
             return;
         }
 

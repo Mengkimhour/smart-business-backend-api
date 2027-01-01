@@ -2,6 +2,13 @@
 
 namespace Tests\Feature;
 
+use App\Models\Category;
+use App\Models\Supplier;
+use App\Models\User;
+use Database\Seeders\BusinessSeeder;
+use Database\Seeders\DemoDataSeeder;
+use Database\Seeders\PermissionSeeder;
+use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use Laravel\Sanctum\Sanctum;
@@ -18,7 +25,8 @@ class Phase9SearchFilterSortTest extends BaseTestCase
     public function createApplication()
     {
         $app = require __DIR__.'/../../bootstrap/app.php';
-        $app->make(\Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+        $app->make(Kernel::class)->bootstrap();
+
         return $app;
     }
 
@@ -26,15 +34,15 @@ class Phase9SearchFilterSortTest extends BaseTestCase
     {
         parent::setUp();
         $this->seed([
-            \Database\Seeders\PermissionSeeder::class,
-            \Database\Seeders\BusinessSeeder::class,
-            \Database\Seeders\DemoDataSeeder::class,
+            PermissionSeeder::class,
+            BusinessSeeder::class,
+            DemoDataSeeder::class,
         ]);
     }
 
     public function test_product_search_by_name_sku_and_barcode(): void
     {
-        Sanctum::actingAs(\App\Models\User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
+        Sanctum::actingAs(User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
         // name search
         $r = $this->getJson('/api/v1/products?search=Coca-Cola');
         $r->assertOk()->assertJsonPath('meta.total', 1);
@@ -48,12 +56,14 @@ class Phase9SearchFilterSortTest extends BaseTestCase
 
     public function test_product_filter_by_category_and_stock_status(): void
     {
-        Sanctum::actingAs(\App\Models\User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
-        $beverages = \App\Models\Category::where('name', 'Beverages')->firstOrFail();
+        Sanctum::actingAs(User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
+        $beverages = Category::where('name', 'Beverages')->firstOrFail();
 
         $r = $this->getJson('/api/v1/products?category_id='.$beverages->id);
         $r->assertOk();
-        foreach ($r->json('data') as $p) $this->assertSame($beverages->id, $p['category_id']);
+        foreach ($r->json('data') as $p) {
+            $this->assertSame($beverages->id, $p['category_id']);
+        }
 
         // out of stock products have stock 0 (e.g. Pringles inactive though) -> low_stock filter
         $low = $this->getJson('/api/v1/products?stock_status=low_stock&per_page=100');
@@ -66,7 +76,7 @@ class Phase9SearchFilterSortTest extends BaseTestCase
 
     public function test_sort_by_selling_price_and_direction(): void
     {
-        Sanctum::actingAs(\App\Models\User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
+        Sanctum::actingAs(User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
         $asc = $this->getJson('/api/v1/products?sort_by=selling_price&sort_dir=asc&per_page=100');
         $asc->assertOk();
         $prices = collect($asc->json('data'))->pluck('selling_price')->map(fn ($v) => (float) $v)->values();
@@ -80,10 +90,12 @@ class Phase9SearchFilterSortTest extends BaseTestCase
 
     public function test_customer_filter_and_order_count_aggregates(): void
     {
-        Sanctum::actingAs(\App\Models\User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
+        Sanctum::actingAs(User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
         $r = $this->getJson('/api/v1/customers?type=wholesale');
         $r->assertOk();
-        foreach ($r->json('data') as $c) $this->assertSame('wholesale', $c['type']);
+        foreach ($r->json('data') as $c) {
+            $this->assertSame('wholesale', $c['type']);
+        }
 
         // customers should expose computed aggregates
         $list = $this->getJson('/api/v1/customers?per_page=100')->json('data');
@@ -94,7 +106,7 @@ class Phase9SearchFilterSortTest extends BaseTestCase
 
     public function test_pagination_and_per_page_limits(): void
     {
-        Sanctum::actingAs(\App\Models\User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
+        Sanctum::actingAs(User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
         $r = $this->getJson('/api/v1/products?per_page=3');
         $r->assertOk()->assertJsonPath('meta.per_page', 3);
         $this->assertCount(3, $r->json('data'));
@@ -108,7 +120,7 @@ class Phase9SearchFilterSortTest extends BaseTestCase
 
     public function test_expense_date_range_filter(): void
     {
-        Sanctum::actingAs(\App\Models\User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
+        Sanctum::actingAs(User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
         $r = $this->getJson('/api/v1/expenses?from=2026-01-01&to=2026-12-31&per_page=100');
         $r->assertOk();
         $total = $this->getJson('/api/v1/expenses?per_page=100')->json('meta.total');
@@ -122,7 +134,7 @@ class Phase9SearchFilterSortTest extends BaseTestCase
 
     public function test_misc_global_search(): void
     {
-        Sanctum::actingAs(\App\Models\User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
+        Sanctum::actingAs(User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
         $r = $this->getJson('/api/v1/search?q=Coca');
         $r->assertOk()->assertJsonPath('success', true);
         $this->assertArrayHasKey('products', $r->json('data'));
@@ -133,18 +145,20 @@ class Phase9SearchFilterSortTest extends BaseTestCase
 
     public function test_purchase_list_search_and_filter(): void
     {
-        Sanctum::actingAs(\App\Models\User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
+        Sanctum::actingAs(User::where('email', 'sokha@sbs.com')->firstOrFail(), ['*']);
         $r = $this->getJson('/api/v1/purchases?search=PO-');
         $r->assertOk();
         $this->assertGreaterThanOrEqual(1, $r->json('meta.total'));
 
-        $supplier = \App\Models\Supplier::firstOrFail();
+        $supplier = Supplier::firstOrFail();
         $f = $this->getJson('/api/v1/purchases?supplier_id='.$supplier->id);
         $f->assertOk();
         $this->assertGreaterThan(0, $f->json('meta.total'));
 
         $st = $this->getJson('/api/v1/purchases?status=received');
         $st->assertOk();
-        foreach ($st->json('data') as $p) $this->assertSame('received', $p['status']);
+        foreach ($st->json('data') as $p) {
+            $this->assertSame('received', $p['status']);
+        }
     }
 }

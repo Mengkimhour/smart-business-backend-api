@@ -53,16 +53,14 @@ class ReportTenantCacheIsolationTest extends TestCase
             'slug' => 'reports_user',
             'is_system' => false,
         ]);
-        $role->permissions()->sync([
-            Permission::where('name', 'reports.view')->firstOrFail()->id,
-        ]);
+        $role->permissions()->sync(Permission::whereIn('name', ['reports.view', 'branches.all', 'products.cost'])->pluck('id'));
 
         $user = User::create([
             'business_id' => $business->id,
             'branch_id' => $branch->id,
             'role_id' => $role->id,
             'name' => "{$code} User",
-            'email' => strtolower($code) . '@tenant-test.local',
+            'email' => strtolower($code).'@tenant-test.local',
             'password' => 'password123',
             'status' => 'active',
         ]);

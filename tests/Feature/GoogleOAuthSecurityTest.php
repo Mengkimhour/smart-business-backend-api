@@ -66,6 +66,9 @@ class GoogleOAuthSecurityTest extends TestCase
                 'id' => 'google-sub-1',
                 'email' => 'user@example.com',
                 'email_verified' => true,
+                // These accounts are Google Workspace accounts. Google does not run the mailbox of other
+                // addresses, so those are not connected by email (see GoogleLinkingTest).
+                'hd' => 'example.com',
                 'name' => 'Google User',
             ], $attributes));
             $fake->user['verified_email'] = $fake->user['email_verified'] ?? null;
@@ -89,7 +92,7 @@ class GoogleOAuthSecurityTest extends TestCase
         }
         $this->withCredentials();
 
-        return $this->getJson('/api/v1/auth/google/callback?code=test-code&state=' . urlencode($state));
+        return $this->getJson('/api/v1/auth/google/callback?code=test-code&state='.urlencode($state));
     }
 
     private function googleCallbackHtml(string $state, ?string $cookieNonce)
@@ -102,7 +105,7 @@ class GoogleOAuthSecurityTest extends TestCase
         $this->withCredentials();
 
         return $this->withHeaders(['Accept' => 'text/html'])
-            ->get('/api/v1/auth/google/callback?code=test-code&state=' . urlencode($state));
+            ->get('/api/v1/auth/google/callback?code=test-code&state='.urlencode($state));
     }
 
     private function exchangeGoogleCode(?string $code)
@@ -423,7 +426,7 @@ class GoogleOAuthSecurityTest extends TestCase
         [$state, $cookie] = $this->beginFlow();
         $this->mockGoogleUser([]);
 
-        $tampered = substr($state, 0, -4) . 'AAAA';
+        $tampered = substr($state, 0, -4).'AAAA';
 
         $response = $this->googleCallback($tampered, $cookie);
 
@@ -633,7 +636,7 @@ class GoogleOAuthSecurityTest extends TestCase
             ->assertStatus(401)
             ->assertJsonPath('error', 'invalid_or_expired_code');
 
-        $tampered = substr($code, 0, -1) . (substr($code, -1) === 'a' ? 'b' : 'a');
+        $tampered = substr($code, 0, -1).(substr($code, -1) === 'a' ? 'b' : 'a');
         $this->exchangeGoogleCode($tampered)
             ->assertStatus(401)
             ->assertJsonPath('error', 'invalid_or_expired_code');

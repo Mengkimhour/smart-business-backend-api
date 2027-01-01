@@ -5,12 +5,12 @@ namespace Database\Seeders;
 use App\Models\Branch;
 use App\Models\Business;
 use App\Models\ExchangeRate;
-use App\Models\Permission;
-use App\Models\Role;
 use App\Models\User;
+use App\Services\RoleSetupService;
+use Exception;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
-use Exception;
+use RuntimeException;
 
 /**
  * Business, branches, system roles with permission sets,
@@ -61,7 +61,7 @@ class BusinessSeeder extends Seeder
                     [$table]
                 );
 
-                if (!$hasIdColumn || !$hasIdColumn->has_id) {
+                if (! $hasIdColumn || ! $hasIdColumn->has_id) {
                     continue;
                 }
 
@@ -72,7 +72,7 @@ class BusinessSeeder extends Seeder
 
                 if ($result && $result->sequence) {
                     DB::selectOne(
-                        "SELECT setval(?::regclass, 1, false)",
+                        'SELECT setval(?::regclass, 1, false)',
                         [$result->sequence]
                     );
                 }
@@ -85,6 +85,10 @@ class BusinessSeeder extends Seeder
      */
     public function run(): void
     {
+        if (! app()->environment('local', 'testing')) {
+            throw new RuntimeException('Demo accounts are only for the local and testing environments. Use "php artisan sbs:create-owner".');
+        }
+
         // Reset empty tables before seeding.
         $this->resetAutoIncrement([
             'businesses',
@@ -166,213 +170,7 @@ class BusinessSeeder extends Seeder
             ]
         );
 
-        // Get all permissions (excluding ai.* permission rows).
-        $all = Permission::where('name', 'not like', 'ai.%')->pluck('id', 'name');
-
-        // Filter permissions by module/group.
-        $by = fn (array $groups, array $extra = []) =>
-            $all->filter(
-                fn ($id, $name) =>
-                    in_array(explode('.', $name)[0], $groups, true)
-                    || in_array($name, $extra, true)
-            )->values()->all();
-
-        // Define system roles and their permissions.
-        $roles = [
-            'super_admin' => [
-                'Super Admin',
-                'Full access to all features.',
-                true,
-                $all->values()->all(),
-            ],
-
-            'admin' => [
-                'Admin',
-                'Administrative access to the whole system.',
-                true,
-                $all->except([
-                    'roles.delete',
-                    'branches.delete',
-                ])->values()->all(),
-            ],
-
-            'manager' => [
-                'Manager',
-                'Manages products, sales, purchases and reports.',
-                true,
-                $by(
-                    [
-                        'dashboard',
-                        'products',
-                        'categories',
-                        'brands',
-                        'customers',
-                        'suppliers',
-                        'sales',
-                        'orders',
-                        'purchases',
-                        'inventory',
-                        'reports',
-                    ],
-                    [
-                        'expenses.view',
-                        'expenses.create',
-                        'branches.view',
-                    ]
-                ),
-            ],
-
-            // Accountant: financial records and payment viewing.
-            'accountant' => [
-                'Accountant',
-                'Finance, expenses and reports.',
-                false,
-                $by(
-                    ['expenses', 'reports'],
-                    [
-                        'dashboard.view',
-                        'purchases.view',
-                        'orders.view',
-                        'customers.view',
-                        'suppliers.view',
-                        'payments.view',
-                        'settings.view',
-                        'settings.update',
-                    ]
-                ),
-            ],
-
-            'sales' => [
-                'Sales / Cashier',
-                'POS, orders and customers.',
-                false,
-                $by(
-                    ['sales', 'customers'],
-                    [
-                        'dashboard.view',
-                        'orders.view',
-                        'orders.update',
-                        'products.view',
-                        'categories.view',
-                        'brands.view',
-                        'settings.view',
-                        'settings.update',
-                    ]
-                ),
-            ],
-
-            'inventory' => [
-                'Inventory',
-                'Products, purchases and stock control.',
-                false,
-                $by(
-                    [
-                        'products',
-                        'categories',
-                        'brands',
-                        'suppliers',
-                        'purchases',
-                        'inventory',
-                    ],
-                    [
-                        'dashboard.view',
-                        'reports.view',
-                        'settings.view',
-                        'settings.update',
-                    ]
-                ),
-            ],
-
-            'purchase' => [
-                'Purchase',
-                'Purchasing and supplier management.',
-                false,
-                $by(
-                    ['purchases', 'suppliers'],
-                    [
-                        'dashboard.view',
-                        'products.view',
-                        'inventory.view',
-                        'settings.view',
-                        'settings.update',
-                    ]
-                ),
-            ],
-
-            'warehouse' => [
-                'Warehouse',
-                'Stock movements and receiving.',
-                false,
-                $by(
-                    ['inventory'],
-                    [
-                        'dashboard.view',
-                        'products.view',
-                        'purchases.view',
-                        'purchases.update',
-                        'settings.view',
-                        'settings.update',
-                    ]
-                ),
-            ],
-
-            'customer_service' => [
-                'Customer Service',
-                'Customers and order support.',
-                false,
-                $by(
-                    ['customers'],
-                    [
-                        'dashboard.view',
-                        'orders.view',
-                        'orders.update',
-                        'products.view',
-                        'settings.view',
-                        'settings.update',
-                    ]
-                ),
-            ],
-
-            'auditor' => [
-                'Auditor',
-                'Read-only access to financial data.',
-                false,
-                $by(
-                    [],
-                    [
-                        'dashboard.view',
-                        'reports.view',
-                        'reports.export',
-                        'orders.view',
-                        'purchases.view',
-                        'expenses.view',
-                        'inventory.view',
-                        'settings.view',
-                    ]
-                ),
-            ],
-        ];
-
-        // Create or update roles and synchronize permissions.
-        $models = [];
-
-        foreach ($roles as $slug => [$name, $desc, $system, $perms]) {
-            $role = Role::updateOrCreate(
-                [
-                    'business_id' => $business->id,
-                    'slug' => $slug,
-                ],
-                [
-                    'name' => $name,
-                    'description' => $desc,
-                    'is_system' => $system,
-                ]
-            );
-
-            $role->permissions()->sync($perms);
-
-            $models[$slug] = $role;
-        }
+        $models = app(RoleSetupService::class)->createFor($business);
 
         // Demo users.
         $users = [
@@ -387,11 +185,12 @@ class BusinessSeeder extends Seeder
         ];
 
         foreach ($users as [$name, $email, $slug, $branch]) {
-            User::updateOrCreate(
+            // Existing users keep their password and role.
+            User::firstOrCreate(
                 ['email' => $email],
                 [
                     'name' => $name,
-                    'password' => 'admin123',
+                    'password' => config('sbs.demo_password'),
                     'business_id' => $business->id,
                     'branch_id' => $branch->id,
                     'role_id' => $models[$slug]->id,

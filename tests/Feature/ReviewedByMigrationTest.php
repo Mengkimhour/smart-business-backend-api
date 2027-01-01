@@ -57,6 +57,9 @@ class ReviewedByMigrationTest extends TestCase
         DB::purge('sqlite');
         Facade::clearResolvedInstances();
         Facade::setFacadeApplication($this->previousFacadeApplication);
+        // The application of this test set its own handlers.
+        restore_error_handler();
+        restore_exception_handler();
 
         parent::tearDown();
     }
@@ -223,14 +226,10 @@ class ReviewedByMigrationTest extends TestCase
 
     public function test_target_column_and_foreign_key_definitions_compile_for_postgres_and_mysql(): void
     {
-        $mysqlSql = $this->targetSchemaSql(
-            new MySqlConnection(static fn () => null, 'db', '', []),
-            new MySqlGrammar
-        );
-        $postgresSql = $this->targetSchemaSql(
-            new PostgresConnection(static fn () => null, 'db', '', []),
-            new PostgresGrammar
-        );
+        $mysql = new MySqlConnection(static fn () => null, 'db', '', []);
+        $postgres = new PostgresConnection(static fn () => null, 'db', '', []);
+        $mysqlSql = $this->targetSchemaSql($mysql, new MySqlGrammar($mysql));
+        $postgresSql = $this->targetSchemaSql($postgres, new PostgresGrammar($postgres));
 
         $this->assertStringContainsString('`reviewed_by` bigint unsigned null', $mysqlSql);
         $this->assertStringContainsString('"reviewed_by" bigint null', $postgresSql);
@@ -302,7 +301,7 @@ class ReviewedByMigrationTest extends TestCase
     {
         $connection->setSchemaGrammar($grammar);
 
-        $blueprint = new Blueprint('payments');
+        $blueprint = new Blueprint($connection, 'payments');
         $blueprint->create();
         $blueprint->id();
         $blueprint->unsignedBigInteger('reviewed_by')->nullable();
@@ -311,6 +310,6 @@ class ReviewedByMigrationTest extends TestCase
             ->on('users')
             ->nullOnDelete();
 
-        return implode(' ', $blueprint->toSql($connection, $grammar));
+        return implode(' ', $blueprint->toSql());
     }
 }

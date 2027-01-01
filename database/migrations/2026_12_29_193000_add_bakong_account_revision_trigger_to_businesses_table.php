@@ -7,7 +7,7 @@ return new class extends Migration
 {
     public function up(): void
     {
-        DB::unprepared("
+        DB::unprepared('
             CREATE OR REPLACE FUNCTION increment_bakong_account_revision()
             RETURNS trigger
             LANGUAGE plpgsql
@@ -31,18 +31,18 @@ return new class extends Migration
             ON businesses
             FOR EACH ROW
             EXECUTE FUNCTION increment_bakong_account_revision();
-        ");
+        ');
     }
 
     public function down(): void
     {
-        DB::unprepared("
+        DB::unprepared('
             DROP TRIGGER IF EXISTS
                 businesses_bakong_account_revision_trigger
                 ON businesses;
 
             DROP FUNCTION IF EXISTS
                 increment_bakong_account_revision();
-        ");
+        ');
     }
 };
