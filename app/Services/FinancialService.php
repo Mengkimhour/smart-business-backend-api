@@ -216,14 +216,23 @@ class FinancialService
             ->map(fn ($row) => ['method' => $row->method, 'amount' => round((float) $row->amount, 2), 'count' => (int) $row->count]);
     }
 
-    /** What the rounding of riel cash added or removed, in USD. It is not revenue. */
-    public function cashRounding(int $businessId, array $period, ?int $branchId = null): float
+    /**
+     * What the rounding of riel cash added or removed, in USD and in riel. It is not revenue.
+     * One rounding is often less than a cent, so only the riel amount is exact.
+     */
+    public function cashRounding(int $businessId, array $period, ?int $branchId = null): array
     {
-        $sum = fn ($query, string $table) => (float) $query
-            ->selectRaw("COALESCE(SUM({$table}.cash_rounding / NULLIF({$table}.exchange_rate, 0)), 0) AS v")->toBase()->value('v');
+        $sum = fn ($query, string $table) => $query->toBase()->selectRaw(
+            "COALESCE(SUM({$table}.cash_rounding / NULLIF({$table}.exchange_rate, 0)), 0) AS usd, COALESCE(SUM({$table}.cash_rounding), 0) AS riel"
+        )->first();
+        $in = $sum($this->sales($businessId, $period, $branchId), 'sales');
+        $out = $sum($this->refunds($businessId, $period, $branchId), 'refunds');
 
-        return round($sum($this->sales($businessId, $period, $branchId), 'sales')
-            - $sum($this->refunds($businessId, $period, $branchId), 'refunds'), 2);
+        // "+ 0.0": a very small negative amount must not become "-0"
+        return [
+            'usd' => round($in->usd - $out->usd, 2) + 0.0,
+            'riel' => round($in->riel - $out->riel, 2) + 0.0,
+        ];
     }
 
     /** Orders and money spent per customer, with the same rules as the reports. */
