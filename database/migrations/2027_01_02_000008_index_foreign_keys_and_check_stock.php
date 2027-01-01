@@ -46,6 +46,9 @@ return new class extends Migration
         // "The newest movement of a product in a branch" and the movement list of one branch
         DB::statement('CREATE INDEX IF NOT EXISTS inventory_movements_branch_product_newest ON inventory_movements (branch_id, product_id, id DESC)');
 
+        // The unique index on the same column already does this work
+        DB::statement('DROP INDEX IF EXISTS user_invitations_token_hash_index');
+
         // The order list counts and sorts the orders that are not archived
         DB::statement('CREATE INDEX IF NOT EXISTS sales_active_newest ON sales (business_id, created_at DESC, id DESC) WHERE archived_at IS NULL');
 
@@ -63,6 +66,7 @@ return new class extends Migration
     {
         DB::statement('DROP INDEX IF EXISTS inventory_movements_branch_product_newest');
         DB::statement('DROP INDEX IF EXISTS sales_active_newest');
+        DB::statement('CREATE INDEX IF NOT EXISTS user_invitations_token_hash_index ON user_invitations (token_hash)');
         foreach (self::COLUMNS as $table => $columns) {
             foreach ($columns as $column) {
                 DB::statement("DROP INDEX IF EXISTS {$table}_{$column}_fk");
