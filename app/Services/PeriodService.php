@@ -31,7 +31,9 @@ class PeriodService
             default => [$now->subDays(29), $now],
         };
 
-        if ($end->lt($start)) [$start, $end] = [$end, $start];
+        if ($end->lt($start)) {
+            [$start, $end] = [$end, $start];
+        }
         $start = $start->startOfDay();
         $end = $end->endOfDay();
         $days = (int) $start->diffInDays($end) + 1;

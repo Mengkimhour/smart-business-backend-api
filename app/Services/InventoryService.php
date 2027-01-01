@@ -50,20 +50,20 @@ class InventoryService
                 ->lockForUpdate()
                 ->first();
 
-            if (!$branch) {
+            if (! $branch) {
                 throw ValidationException::withMessages([
                     'branch_id' => [
-                        'The selected branch does not belong to this business.'
-                    ]
+                        'The selected branch does not belong to this business.',
+                    ],
                 ]);
             }
 
             // Validate supported inventory movement types.
-            if (!in_array($type, ['in', 'out', 'adjustment'], true)) {
+            if (! in_array($type, ['in', 'out', 'adjustment'], true)) {
                 throw ValidationException::withMessages([
                     'type' => [
-                        'Invalid inventory movement type.'
-                    ]
+                        'Invalid inventory movement type.',
+                    ],
                 ]);
             }
 
@@ -73,8 +73,8 @@ class InventoryService
             if ($sign === 0) {
                 throw ValidationException::withMessages([
                     'quantity' => [
-                        'The stock adjustment quantity must not be zero.'
-                    ]
+                        'The stock adjustment quantity must not be zero.',
+                    ],
                 ]);
             }
 
@@ -86,8 +86,8 @@ class InventoryService
             ) {
                 throw ValidationException::withMessages([
                     'quantity' => [
-                        'The quantity sign does not match the movement type.'
-                    ]
+                        'The quantity sign does not match the movement type.',
+                    ],
                 ]);
             }
 
@@ -101,7 +101,7 @@ class InventoryService
                 ->first();
 
             // Create the inventory row if it does not exist.
-            if (!$inventory) {
+            if (! $inventory) {
                 $inventory = Inventory::create([
                     'business_id' => $product->business_id,
                     'branch_id' => $branch->id,
@@ -122,8 +122,8 @@ class InventoryService
             if (bccomp($after, '0', 3) < 0) {
                 throw ValidationException::withMessages([
                     'items' => [
-                        "Insufficient stock for {$product->name}."
-                    ]
+                        "Insufficient stock for {$product->name}.",
+                    ],
                 ]);
             }
 

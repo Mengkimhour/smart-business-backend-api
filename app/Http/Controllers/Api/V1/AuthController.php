@@ -28,18 +28,24 @@ class AuthController extends Controller
     public function login(LoginRequest $request)
     {
         $key = 'login:'.strtolower($request->email).'|'.$request->ip();
-        if (RateLimiter::tooManyAttempts($key, 5)) return ApiResponse::error('Too many login attempts. Please try again later.', 429);
+        if (RateLimiter::tooManyAttempts($key, 5)) {
+            return ApiResponse::error('Too many login attempts. Please try again later.', 429);
+        }
 
         $user = User::findByEmail($request->email)?->load('role.permissions', 'branch');
-        if (!$user || !Hash::check($request->password, $user->password)) {
+        if (! $user || ! Hash::check($request->password, $user->password)) {
             RateLimiter::hit($key, 60);
+
             return ApiResponse::error('Invalid email or password.', 401);
         }
-        if (!$user->isActive()) return ApiResponse::error('Your account is inactive.', 403);
+        if (! $user->isActive()) {
+            return ApiResponse::error('Your account is inactive.', 403);
+        }
         RateLimiter::clear($key);
 
         $user->forceFill(['last_active_at' => now()])->save();
         $token = $this->tokens->issue($user, remember: $request->boolean('remember'));
+
         return ApiResponse::success(['token' => $token, 'user' => $this->profile($user)]);
     }
 
@@ -52,25 +58,28 @@ class AuthController extends Controller
     {
         // Only this device is signed out. Other devices keep their session.
         $request->user()->currentAccessToken()?->delete();
+
         return ApiResponse::success(null, 'Logged out');
     }
 
     public function updateProfile(Request $request)
     {
-        $data = $request->validate(['name' => ['sometimes', 'string', 'max:100'], 'phone' => ['nullable', 'string', 'max:40'], 'avatar' => ['nullable', new ImageValue()]]);
+        $data = $request->validate(['name' => ['sometimes', 'string', 'max:100'], 'phone' => ['nullable', 'string', 'max:40'], 'avatar' => ['nullable', new ImageValue]]);
         $request->user()->update($data);
+
         return ApiResponse::success($this->profile($request->user()->fresh('role.permissions', 'branch')), 'Profile updated');
     }
 
     public function changePassword(Request $request)
     {
         $data = $request->validate(['current_password' => ['required', 'string'], 'new_password' => ['required', 'string', 'min:'.config('sbs.min_password_length'), 'max:72', 'different:current_password']]);
-        if (!Hash::check($data['current_password'], $request->user()->password)) {
+        if (! Hash::check($data['current_password'], $request->user()->password)) {
             throw ValidationException::withMessages(['current_password' => ['The current password is incorrect.']]);
         }
         $request->user()->update(['password' => $data['new_password']]);
         $this->tokens->revokeAll($request->user(), keepCurrent: true);
         ActivityLogger::record('user.password_changed', $request->user());
+
         return ApiResponse::success(null, 'Password changed. Other devices were signed out.');
     }
 
@@ -78,7 +87,7 @@ class AuthController extends Controller
     {
         $user = $request->user();
 
-        if (!$user->hasPermission(['invitations.create', 'users.create'])) {
+        if (! $user->hasPermission(['invitations.create', 'users.create'])) {
             return ApiResponse::error('You do not have permission to create invitations.', 403);
         }
 
@@ -119,7 +128,7 @@ class AuthController extends Controller
     {
         $user = $request->user();
 
-        if (!$user->hasPermission(['invitations.view', 'users.view'])) {
+        if (! $user->hasPermission(['invitations.view', 'users.view'])) {
             return ApiResponse::error('You do not have permission to view invitations.', 403);
         }
 
@@ -148,7 +157,7 @@ class AuthController extends Controller
     {
         $user = $request->user();
 
-        if (!$user->hasPermission(['invitations.view', 'users.view'])) {
+        if (! $user->hasPermission(['invitations.view', 'users.view'])) {
             return ApiResponse::error('You do not have permission to view invitations.', 403);
         }
 
@@ -163,13 +172,15 @@ class AuthController extends Controller
     {
         $user = $request->user();
 
-        if (!$user->hasPermission(['invitations.create', 'users.create'])) {
+        if (! $user->hasPermission(['invitations.create', 'users.create'])) {
             return ApiResponse::error('You do not have permission to send invitations.', 403);
         }
 
         $queued = $invitations->resendEmail($id, $user->business_id);
         $invitation = $invitations->emailStatuses($user->business_id, [$id])->first();
-        if ($queued) ActivityLogger::record('user.invitation_resent', $invitation);
+        if ($queued) {
+            ActivityLogger::record('user.invitation_resent', $invitation);
+        }
 
         return ApiResponse::success(['invitation' => ['id' => $id] + $invitations->emailState($invitation)], $queued ? 'The email is queued.' : 'The email is already on its way.', 202);
     }
@@ -178,7 +189,7 @@ class AuthController extends Controller
     {
         $user = $request->user();
 
-        if (!$user->hasPermission(['invitations.delete', 'users.delete'])) {
+        if (! $user->hasPermission(['invitations.delete', 'users.delete'])) {
             return ApiResponse::error('You do not have permission to revoke invitations.', 403);
         }
 
@@ -224,6 +235,7 @@ class AuthController extends Controller
         ]);
 
         $token = $this->tokens->issue($user);
+
         return ApiResponse::success(['token' => $token, 'user' => $this->profile($user->load('role.permissions', 'branch'))], 'Registered', 201);
     }
 

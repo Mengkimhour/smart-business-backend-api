@@ -2,6 +2,16 @@
 
 namespace Tests\Feature;
 
+use App\Models\Business;
+use App\Models\Product;
+use App\Models\Purchase;
+use App\Models\Role;
+use App\Models\Supplier;
+use App\Models\User;
+use Database\Seeders\BusinessSeeder;
+use Database\Seeders\DemoDataSeeder;
+use Database\Seeders\PermissionSeeder;
+use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use Laravel\Sanctum\Sanctum;
@@ -20,7 +30,7 @@ class Phase8CrudTest extends BaseTestCase
     public function createApplication()
     {
         $app = require __DIR__.'/../../bootstrap/app.php';
-        $app->make(\Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+        $app->make(Kernel::class)->bootstrap();
 
         return $app;
     }
@@ -30,16 +40,16 @@ class Phase8CrudTest extends BaseTestCase
         parent::setUp();
 
         $this->seed([
-            \Database\Seeders\PermissionSeeder::class,
-            \Database\Seeders\BusinessSeeder::class,
-            \Database\Seeders\DemoDataSeeder::class,
+            PermissionSeeder::class,
+            BusinessSeeder::class,
+            DemoDataSeeder::class,
         ]);
     }
 
     public function test_category_brand_supplier_customer_branch_crud(): void
     {
         Sanctum::actingAs(
-            \App\Models\User::where('email', 'sokha@sbs.com')->firstOrFail(),
+            User::where('email', 'sokha@sbs.com')->firstOrFail(),
             ['*']
         );
 
@@ -115,11 +125,11 @@ class Phase8CrudTest extends BaseTestCase
     public function test_product_inventory_stock_updates(): void
     {
         Sanctum::actingAs(
-            \App\Models\User::where('email', 'sokha@sbs.com')->firstOrFail(),
+            User::where('email', 'sokha@sbs.com')->firstOrFail(),
             ['*']
         );
 
-        $product = \App\Models\Product::firstOrFail();
+        $product = Product::firstOrFail();
 
         $before = (float) $product->fresh()->stock;
 
@@ -140,7 +150,7 @@ class Phase8CrudTest extends BaseTestCase
     public function test_expense_crud(): void
     {
         Sanctum::actingAs(
-            \App\Models\User::where('email', 'sokha@sbs.com')->firstOrFail(),
+            User::where('email', 'sokha@sbs.com')->firstOrFail(),
             ['*']
         );
 
@@ -179,11 +189,11 @@ class Phase8CrudTest extends BaseTestCase
     public function test_user_crud(): void
     {
         Sanctum::actingAs(
-            \App\Models\User::where('email', 'sokha@sbs.com')->firstOrFail(),
+            User::where('email', 'sokha@sbs.com')->firstOrFail(),
             ['*']
         );
 
-        $role = \App\Models\Role::firstOrFail();
+        $role = Role::firstOrFail();
 
         // CREATE
         $response = $this->postJson('/api/v1/users', [
@@ -219,7 +229,7 @@ class Phase8CrudTest extends BaseTestCase
     public function test_role_crud(): void
     {
         Sanctum::actingAs(
-            \App\Models\User::where('email', 'sokha@sbs.com')->firstOrFail(),
+            User::where('email', 'sokha@sbs.com')->firstOrFail(),
             ['*']
         );
 
@@ -249,12 +259,12 @@ class Phase8CrudTest extends BaseTestCase
     public function test_purchase_crud_and_receive(): void
     {
         Sanctum::actingAs(
-            \App\Models\User::where('email', 'sokha@sbs.com')->firstOrFail(),
+            User::where('email', 'sokha@sbs.com')->firstOrFail(),
             ['*']
         );
 
-        $product = \App\Models\Product::firstOrFail();
-        $supplier = \App\Models\Supplier::firstOrFail();
+        $product = Product::firstOrFail();
+        $supplier = Supplier::firstOrFail();
 
         // CREATE PURCHASE
         $response = $this->postJson('/api/v1/purchases', [
@@ -328,22 +338,22 @@ class Phase8CrudTest extends BaseTestCase
 
     public function test_purchase_rejects_supplier_from_another_business(): void
     {
-        $user = \App\Models\User::where(
+        $user = User::where(
             'email',
             'sokha@sbs.com'
         )->firstOrFail();
 
         Sanctum::actingAs($user, ['*']);
 
-        $product = \App\Models\Product::firstOrFail();
+        $product = Product::firstOrFail();
 
         // CREATE A SECOND BUSINESS.
-        $otherBusiness = \App\Models\Business::create([
+        $otherBusiness = Business::create([
             'name' => 'QA Other Business',
         ]);
 
         // CREATE A SUPPLIER OWNED BY THE SECOND BUSINESS.
-        $foreignSupplier = \App\Models\Supplier::create([
+        $foreignSupplier = Supplier::create([
             'business_id' => $otherBusiness->id,
             'name' => 'Foreign QA Supplier',
         ]);
@@ -355,7 +365,7 @@ class Phase8CrudTest extends BaseTestCase
         );
 
         // COUNT ALL PURCHASES, INCLUDING RECORDS HIDDEN BY GLOBAL SCOPES.
-        $purchaseCountBefore = \App\Models\Purchase::withoutGlobalScopes()->count();
+        $purchaseCountBefore = Purchase::withoutGlobalScopes()->count();
 
         // ATTEMPT TO CREATE A PURCHASE WITH THE FOREIGN SUPPLIER.
         $response = $this->postJson('/api/v1/purchases', [
@@ -376,7 +386,7 @@ class Phase8CrudTest extends BaseTestCase
         // VERIFY THAT NO PURCHASE WAS CREATED.
         $this->assertSame(
             $purchaseCountBefore,
-            \App\Models\Purchase::withoutGlobalScopes()->count(),
+            Purchase::withoutGlobalScopes()->count(),
             'A purchase with a supplier from another business must not be created.'
         );
     }
@@ -384,7 +394,7 @@ class Phase8CrudTest extends BaseTestCase
     public function test_bulk_delete(): void
     {
         Sanctum::actingAs(
-            \App\Models\User::where('email', 'sokha@sbs.com')->firstOrFail(),
+            User::where('email', 'sokha@sbs.com')->firstOrFail(),
             ['*']
         );
 

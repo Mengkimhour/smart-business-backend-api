@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\Business;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -35,7 +36,7 @@ return new class extends Migration
             DB::table('activity_logs')->insert([
                 'business_id' => $business->id,
                 'action' => self::ARCHIVE,
-                'subject_type' => \App\Models\Business::class,
+                'subject_type' => Business::class,
                 'subject_id' => $business->id,
                 'properties' => json_encode(collect($business)->except('id')),
                 'created_at' => now(),

@@ -40,4 +40,3 @@ class AuthTest extends TestCase
         $this->getJson('/api/v1/settings/public')->assertOk()->assertJsonPath('data.business_name', 'Angkor Mart')->assertJsonMissingPath('data.business_email');
     }
 }
-

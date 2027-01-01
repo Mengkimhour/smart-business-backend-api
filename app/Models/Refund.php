@@ -28,8 +28,23 @@ class Refund extends Model
         'exchange_rate' => 'decimal:6', 'total_in_currency' => 'decimal:2', 'confirmed_at' => 'datetime',
     ];
 
-    public function sale(): BelongsTo { return $this->belongsTo(Sale::class); }
-    public function branch(): BelongsTo { return $this->belongsTo(Branch::class); }
-    public function user(): BelongsTo { return $this->belongsTo(User::class); }
-    public function items(): HasMany { return $this->hasMany(RefundItem::class); }
+    public function sale(): BelongsTo
+    {
+        return $this->belongsTo(Sale::class);
+    }
+
+    public function branch(): BelongsTo
+    {
+        return $this->belongsTo(Branch::class);
+    }
+
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
+    }
+
+    public function items(): HasMany
+    {
+        return $this->hasMany(RefundItem::class);
+    }
 }

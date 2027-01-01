@@ -22,7 +22,9 @@ use Laravel\Socialite\Facades\Socialite;
 class GoogleAuthController extends Controller
 {
     private const STATE_TTL_SECONDS = 600;
+
     private const CODE_TTL_SECONDS = 120;
+
     private const STATE_COOKIE = 'google_oauth_nonce';
 
     /**
@@ -44,10 +46,12 @@ class GoogleAuthController extends Controller
 
             if (empty($clientId) || empty($clientSecret)) {
                 $msg = 'Google sign-in is not set up on this server. Please use your password.';
-                if (!$request->expectsJson() && $request->acceptsHtml()) {
+                if (! $request->expectsJson() && $request->acceptsHtml()) {
                     $frontendUrl = config('app.frontend_url');
-                    return redirect($frontendUrl . $this->errorPage($request, 'google_not_configured'));
+
+                    return redirect($frontendUrl.$this->errorPage($request, 'google_not_configured'));
                 }
+
                 return response()->json([
                     'success' => false,
                     'message' => $msg,
@@ -102,9 +106,10 @@ class GoogleAuthController extends Controller
             // Technical details go to the log, not to the user.
             Log::error('Google sign-in could not start.', ['exception' => $e::class, 'message' => $e->getMessage()]);
             $msg = 'Google sign-in is not available now. Please try again later or use your password.';
-            if (!$request->expectsJson() && $request->acceptsHtml()) {
+            if (! $request->expectsJson() && $request->acceptsHtml()) {
                 $frontendUrl = config('app.frontend_url');
-                return redirect($frontendUrl . $this->errorPage($request, 'google_unavailable'));
+
+                return redirect($frontendUrl.$this->errorPage($request, 'google_unavailable'));
             }
 
             return response()->json([
@@ -146,7 +151,7 @@ class GoogleAuthController extends Controller
                     return $this->oauthError($request, 'google_already_linked', 'This Google account is already linked to a different user.', 409);
                 }
 
-                return redirect(config('app.frontend_url') . '/#/profile?google_code=' . urlencode($links->offer($linkUserId, $googleId)))
+                return redirect(config('app.frontend_url').'/#/profile?google_code='.urlencode($links->offer($linkUserId, $googleId)))
                     ->withCookie($this->clearedStateCookie($request));
             }
 
@@ -155,7 +160,7 @@ class GoogleAuthController extends Controller
             $user = User::query()->where('google_id', $googleId)->first();
             $needsLink = false;
 
-            if (!$user) {
+            if (! $user) {
                 $byEmail = User::query()->whereRaw('LOWER(BTRIM(email)) = ?', [$normalizedEmail])->first();
 
                 if ($byEmail) {
@@ -163,7 +168,7 @@ class GoogleAuthController extends Controller
                         return $this->oauthError($request, 'google_already_linked', 'This Google account is already linked to a different user.', 409);
                     }
 
-                    if (!$this->googleOwnsAddress($normalizedEmail, $googleUser->user)) {
+                    if (! $this->googleOwnsAddress($normalizedEmail, $googleUser->user)) {
                         return $this->oauthError($request, 'google_link_required', 'Sign in with your password and connect Google in your profile.', 409);
                     }
 
@@ -172,10 +177,10 @@ class GoogleAuthController extends Controller
                 }
             }
 
-            if (!$user) {
+            if (! $user) {
                 $invitationToken = $statePayload['invitation_token'] ?? null;
 
-                if (!is_string($invitationToken) || $invitationToken === '') {
+                if (! is_string($invitationToken) || $invitationToken === '') {
                     return $this->invitationRequired($request);
                 }
 
@@ -202,7 +207,7 @@ class GoogleAuthController extends Controller
                 }
             }
 
-            if (!$user->isActive()) {
+            if (! $user->isActive()) {
                 return $this->oauthError($request, 'account_inactive', 'Your account is inactive.', 403);
             }
 
@@ -220,9 +225,10 @@ class GoogleAuthController extends Controller
                 'expires_at' => now()->addSeconds(self::CODE_TTL_SECONDS),
             ]);
 
-            if (!$request->expectsJson() && $request->acceptsHtml()) {
+            if (! $request->expectsJson() && $request->acceptsHtml()) {
                 $frontendUrl = config('app.frontend_url');
-                return redirect($frontendUrl . '/#/auth/google/callback?code=' . urlencode($plainCode))
+
+                return redirect($frontendUrl.'/#/auth/google/callback?code='.urlencode($plainCode))
                     ->withCookie($this->clearedStateCookie($request));
             }
 
@@ -238,9 +244,10 @@ class GoogleAuthController extends Controller
             Log::error('Google sign-in failed.', ['exception' => $e::class, 'message' => $e->getMessage()]);
             $msg = 'Google sign-in failed. Please try again.';
 
-            if (!$request->expectsJson() && $request->acceptsHtml()) {
+            if (! $request->expectsJson() && $request->acceptsHtml()) {
                 $frontendUrl = config('app.frontend_url');
-                return redirect($frontendUrl . $this->errorPage($request, 'google_failed'))
+
+                return redirect($frontendUrl.$this->errorPage($request, 'google_failed'))
                     ->withCookie($this->clearedStateCookie($request));
             }
 
@@ -276,7 +283,7 @@ class GoogleAuthController extends Controller
                 return ['status' => 401];
             }
 
-            if (!$user->isActive()) {
+            if (! $user->isActive()) {
                 return ['status' => 403];
             }
 
@@ -327,7 +334,7 @@ class GoogleAuthController extends Controller
 
         $cookieNonce = (string) $request->cookie(self::STATE_COOKIE, '');
 
-        if ($cookieNonce === '' || !hash_equals($nonce, $cookieNonce)) {
+        if ($cookieNonce === '' || ! hash_equals($nonce, $cookieNonce)) {
             return null;
         }
 
@@ -350,7 +357,7 @@ class GoogleAuthController extends Controller
             return null;
         }
 
-        $port = isset($callback['port']) ? ':' . $callback['port'] : '';
+        $port = isset($callback['port']) ? ':'.$callback['port'] : '';
 
         // 307 keeps the form with the invitation or the ticket.
         return redirect("{$callback['scheme']}://{$callback['host']}{$port}/api/v1/auth/google/redirect?host=callback", 307);
@@ -363,25 +370,26 @@ class GoogleAuthController extends Controller
      */
     private function googleOwnsAddress(string $email, array $claims): bool
     {
-        return str_ends_with($email, '@gmail.com') || str_ends_with($email, '@googlemail.com') || !empty($claims['hd']);
+        return str_ends_with($email, '@gmail.com') || str_ends_with($email, '@googlemail.com') || ! empty($claims['hd']);
     }
 
     private function errorPage(Request $request, string $code): string
     {
-        return ($request->attributes->get('google_link') ? '/#/profile?google_error=' : '/#/login?error=') . $code;
+        return ($request->attributes->get('google_link') ? '/#/profile?google_error=' : '/#/login?error=').$code;
     }
 
     private function stateCacheKey(string $nonce): string
     {
-        return 'google_oauth_state:' . $nonce;
+        return 'google_oauth_state:'.$nonce;
     }
 
     /** The web app gets only a code. A text in the address could be changed by anyone who sends a link. */
     private function oauthError(Request $request, string $code, string $message, int $status)
     {
-        if (!$request->expectsJson() && $request->acceptsHtml()) {
+        if (! $request->expectsJson() && $request->acceptsHtml()) {
             $frontendUrl = config('app.frontend_url');
-            return redirect($frontendUrl . $this->errorPage($request, $code))
+
+            return redirect($frontendUrl.$this->errorPage($request, $code))
                 ->withCookie($this->clearedStateCookie($request));
         }
 
@@ -394,9 +402,10 @@ class GoogleAuthController extends Controller
 
     private function invitationRequired(Request $request, string $reason = 'invitation_required')
     {
-        if (!$request->expectsJson() && $request->acceptsHtml()) {
+        if (! $request->expectsJson() && $request->acceptsHtml()) {
             $frontendUrl = config('app.frontend_url');
-            return redirect($frontendUrl . '/#/login?error=' . $reason)
+
+            return redirect($frontendUrl.'/#/login?error='.$reason)
                 ->withCookie($this->clearedStateCookie($request));
         }
 

@@ -41,7 +41,7 @@ class InventoryController extends Controller
         if ($branchId) {
             $branch = $query->find($branchId);
 
-            if (!$branch) {
+            if (! $branch) {
                 throw ValidationException::withMessages([
                     'branch_id' => [
                         'The selected branch is invalid, inactive, or does not belong to your business.',
@@ -54,7 +54,7 @@ class InventoryController extends Controller
 
         $branch = $query->first();
 
-        if (!$branch) {
+        if (! $branch) {
             throw ValidationException::withMessages([
                 'branch_id' => [
                     'No active branch is available for this business.',
@@ -173,7 +173,7 @@ class InventoryController extends Controller
         );
 
         $delta = $data['type'] === 'out'
-            ? '-' . $quantity
+            ? '-'.$quantity
             : $quantity;
 
         DB::transaction(function () use (
@@ -189,7 +189,7 @@ class InventoryController extends Controller
                 $delta,
                 'adjustment',
                 ($data['reason'] ?? null) ?: 'Manual adjustment',
-                'ADJ-' . now()->format('ymdHis'),
+                'ADJ-'.now()->format('ymdHis'),
                 $request->user()->id
             );
         });

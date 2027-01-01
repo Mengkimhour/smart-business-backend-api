@@ -160,7 +160,7 @@ function reviewedByMigrationIntegrationAssertSafeTarget(bool $requireEmpty): voi
 
     if ($driver === 'pgsql') {
         $identity = $connection->selectOne(
-            "SELECT current_database() AS database_name,
+            'SELECT current_database() AS database_name,
                     current_user AS database_user,
                     version() AS server_version,
                     current_schema() AS current_schema,
@@ -183,7 +183,7 @@ function reviewedByMigrationIntegrationAssertSafeTarget(bool $requireEmpty): voi
                     (SELECT owner.rolname
                      FROM pg_catalog.pg_database AS d
                      JOIN pg_catalog.pg_roles AS owner ON owner.oid = d.datdba
-                     WHERE d.datname = current_database()) AS database_owner"
+                     WHERE d.datname = current_database()) AS database_owner'
         );
 
         $searchPath = $connection->selectOne('SHOW search_path');

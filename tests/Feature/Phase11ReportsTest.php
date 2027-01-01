@@ -2,6 +2,11 @@
 
 namespace Tests\Feature;
 
+use App\Models\User;
+use Database\Seeders\BusinessSeeder;
+use Database\Seeders\DemoDataSeeder;
+use Database\Seeders\PermissionSeeder;
+use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use Laravel\Sanctum\Sanctum;
@@ -18,7 +23,7 @@ class Phase11ReportsTest extends BaseTestCase
     public function createApplication()
     {
         $app = require __DIR__.'/../../bootstrap/app.php';
-        $app->make(\Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+        $app->make(Kernel::class)->bootstrap();
 
         return $app;
     }
@@ -28,16 +33,16 @@ class Phase11ReportsTest extends BaseTestCase
         parent::setUp();
 
         $this->seed([
-            \Database\Seeders\PermissionSeeder::class,
-            \Database\Seeders\BusinessSeeder::class,
-            \Database\Seeders\DemoDataSeeder::class,
+            PermissionSeeder::class,
+            BusinessSeeder::class,
+            DemoDataSeeder::class,
         ]);
     }
 
     public function test_reports_overview_full_shape(): void
     {
         Sanctum::actingAs(
-            \App\Models\User::where('email', 'sokha@sbs.com')->firstOrFail(),
+            User::where('email', 'sokha@sbs.com')->firstOrFail(),
             ['*']
         );
 
@@ -70,7 +75,7 @@ class Phase11ReportsTest extends BaseTestCase
     public function test_reports_profit_consistency(): void
     {
         Sanctum::actingAs(
-            \App\Models\User::where('email', 'sokha@sbs.com')->firstOrFail(),
+            User::where('email', 'sokha@sbs.com')->firstOrFail(),
             ['*']
         );
 
@@ -102,7 +107,7 @@ class Phase11ReportsTest extends BaseTestCase
     public function test_reports_sales_sections(): void
     {
         Sanctum::actingAs(
-            \App\Models\User::where('email', 'sokha@sbs.com')->firstOrFail(),
+            User::where('email', 'sokha@sbs.com')->firstOrFail(),
             ['*']
         );
 
@@ -120,7 +125,7 @@ class Phase11ReportsTest extends BaseTestCase
     public function test_reports_range_and_custom(): void
     {
         Sanctum::actingAs(
-            \App\Models\User::where('email', 'sokha@sbs.com')->firstOrFail(),
+            User::where('email', 'sokha@sbs.com')->firstOrFail(),
             ['*']
         );
 
@@ -142,7 +147,7 @@ class Phase11ReportsTest extends BaseTestCase
         $to = now()->toDateString();
 
         $custom = $this->getJson(
-            '/api/v1/reports/overview?' . http_build_query([
+            '/api/v1/reports/overview?'.http_build_query([
                 'range' => 'custom',
                 'from' => $from,
                 'to' => $to,
@@ -160,7 +165,7 @@ class Phase11ReportsTest extends BaseTestCase
     public function test_reports_expenses_and_purchases(): void
     {
         Sanctum::actingAs(
-            \App\Models\User::where('email', 'sokha@sbs.com')->firstOrFail(),
+            User::where('email', 'sokha@sbs.com')->firstOrFail(),
             ['*']
         );
 

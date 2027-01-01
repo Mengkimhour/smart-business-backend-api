@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\DB;
 class CurrencyService
 {
     public const BASE = 'USD';
+
     private const DECIMALS = ['USD' => 2, 'KHR' => 0];
 
     /**
@@ -43,7 +44,10 @@ class CurrencyService
     public function fromBase(string|float $amount, string $currency, string|float $rate): string
     {
         $currency = $this->normalize($currency);
-        if ($currency === self::BASE) return $this->round($amount, 2);
+        if ($currency === self::BASE) {
+            return $this->round($amount, 2);
+        }
+
         return $this->round(bcmul($this->plain($amount), $this->plain($rate), 10), $this->decimals($currency));
     }
 
@@ -51,8 +55,13 @@ class CurrencyService
     public function toBase(string|float $amount, string $currency, string|float $rate, int $decimals = 2): string
     {
         $currency = $this->normalize($currency);
-        if ($currency === self::BASE) return $this->round($amount, $decimals);
-        if (bccomp($this->plain($rate), '0', 6) <= 0) return $this->round('0', $decimals);
+        if ($currency === self::BASE) {
+            return $this->round($amount, $decimals);
+        }
+        if (bccomp($this->plain($rate), '0', 6) <= 0) {
+            return $this->round('0', $decimals);
+        }
+
         return $this->round(bcdiv($this->plain($amount), $this->plain($rate), 10), $decimals);
     }
 

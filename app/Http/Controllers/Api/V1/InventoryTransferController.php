@@ -77,8 +77,7 @@ class InventoryTransferController extends Controller
 
         return ApiResponse::paginated(
             $query->paginate($perPage)->through(
-                fn (InventoryTransfer $transfer) =>
-                    $this->serialize($transfer)
+                fn (InventoryTransfer $transfer) => $this->serialize($transfer)
             )
         );
     }

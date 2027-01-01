@@ -73,20 +73,15 @@ class InventoryTransferRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'from_branch_id.different' =>
-                'Source and destination branches must be different.',
+            'from_branch_id.different' => 'Source and destination branches must be different.',
 
-            'to_branch_id.different' =>
-                'Source and destination branches must be different.',
+            'to_branch_id.different' => 'Source and destination branches must be different.',
 
-            'items.min' =>
-                'At least one product is required.',
+            'items.min' => 'At least one product is required.',
 
-            'items.*.product_id.distinct' =>
-                'A product can only appear once in a transfer.',
+            'items.*.product_id.distinct' => 'A product can only appear once in a transfer.',
 
-            'items.*.quantity.regex' =>
-                'Quantity must be positive and have no more than 3 decimal places.',
+            'items.*.quantity.regex' => 'Quantity must be positive and have no more than 3 decimal places.',
         ];
     }
 }

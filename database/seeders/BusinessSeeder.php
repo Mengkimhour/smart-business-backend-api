@@ -7,9 +7,9 @@ use App\Models\Business;
 use App\Models\ExchangeRate;
 use App\Models\User;
 use App\Services\RoleSetupService;
+use Exception;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
-use Exception;
 use RuntimeException;
 
 /**
@@ -61,7 +61,7 @@ class BusinessSeeder extends Seeder
                     [$table]
                 );
 
-                if (!$hasIdColumn || !$hasIdColumn->has_id) {
+                if (! $hasIdColumn || ! $hasIdColumn->has_id) {
                     continue;
                 }
 
@@ -72,7 +72,7 @@ class BusinessSeeder extends Seeder
 
                 if ($result && $result->sequence) {
                     DB::selectOne(
-                        "SELECT setval(?::regclass, 1, false)",
+                        'SELECT setval(?::regclass, 1, false)',
                         [$result->sequence]
                     );
                 }

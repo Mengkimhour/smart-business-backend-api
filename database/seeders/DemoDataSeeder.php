@@ -2,7 +2,22 @@
 
 namespace Database\Seeders;
 
-use App\Models\{Brand, Business, Category, Customer, Expense, Inventory, InventoryMovement, Notification, Payment, Product, Purchase, PurchaseItem, Sale, SaleItem, Supplier, User};
+use App\Models\Brand;
+use App\Models\Business;
+use App\Models\Category;
+use App\Models\Customer;
+use App\Models\Expense;
+use App\Models\Inventory;
+use App\Models\InventoryMovement;
+use App\Models\Notification;
+use App\Models\Payment;
+use App\Models\Product;
+use App\Models\Purchase;
+use App\Models\PurchaseItem;
+use App\Models\Sale;
+use App\Models\SaleItem;
+use App\Models\Supplier;
+use App\Models\User;
 use Illuminate\Database\Seeder;
 
 /** Deterministic demo catalogue + 60 days of sales so dashboards/reports have data. Skips if products exist. */
@@ -11,7 +26,9 @@ class DemoDataSeeder extends Seeder
     public function run(): void
     {
         $business = Business::first();
-        if (!$business || Product::withoutGlobalScopes()->where('business_id', $business->id)->exists()) return;
+        if (! $business || Product::withoutGlobalScopes()->where('business_id', $business->id)->exists()) {
+            return;
+        }
         $bid = $business->id;
         $branch = $business->branches()->first();
         $cashiers = User::where('business_id', $bid)->whereIn('email', ['dara@sbs.com', 'vanna@sbs.com', 'piseth@sbs.com', 'rithy@sbs.com'])->get();
@@ -93,10 +110,18 @@ class DemoDataSeeder extends Seeder
         for ($day = 60; $day >= 0; $day--) {
             for ($k = 0, $n = mt_rand(3, 7); $k < $n; $k++) {
                 $at = now()->subDays($day)->setTime([9, 10, 11, 12, 12, 13, 15, 17, 18, 19][mt_rand(0, 9)], mt_rand(0, 59));
-                if ($at->isFuture()) $at = now()->subMinutes(mt_rand(5, 120));
+                if ($at->isFuture()) {
+                    $at = now()->subMinutes(mt_rand(5, 120));
+                }
                 $chosen = collect($products)->where('status', 'active')->random(mt_rand(1, 4));
-                $subtotal = 0; $lines = [];
-                foreach ($chosen as $p) { $qty = $p->selling_price > 50 ? 1 : mt_rand(1, 5); $line = round($qty * (float) $p->selling_price, 2); $subtotal += $line; $lines[] = [$p, $qty, $line]; }
+                $subtotal = 0;
+                $lines = [];
+                foreach ($chosen as $p) {
+                    $qty = $p->selling_price > 50 ? 1 : mt_rand(1, 5);
+                    $line = round($qty * (float) $p->selling_price, 2);
+                    $subtotal += $line;
+                    $lines[] = [$p, $qty, $line];
+                }
                 $discount = mt_rand(1, 100) <= 20 ? round($subtotal * 0.05, 2) : 0;
                 $tax = round(($subtotal - $discount) * 0.10, 2);
                 $total = round($subtotal - $discount + $tax, 2);
@@ -104,12 +129,18 @@ class DemoDataSeeder extends Seeder
                 $status = $roll <= 86 ? 'completed' : ($roll <= 94 ? 'pending' : 'cancelled');
                 $user = $cashiers->random();
                 $sale = Sale::create(['business_id' => $bid, 'branch_id' => $branch->id, 'customer_id' => mt_rand(1, 100) <= 75 ? $customers->random()->id : null, 'user_id' => $user->id, 'number' => 'ORD-'.(10000 + $seq++), 'subtotal' => $subtotal, 'discount' => $discount, 'discount_percent' => $discount ? 5 : 0, 'tax' => $tax, 'tax_rate' => 10, 'total' => $total, 'currency' => 'USD', 'exchange_rate' => 4047, 'total_in_currency' => $total, 'status' => $status, 'payment_status' => $status === 'completed' ? 'paid' : ($status === 'pending' ? 'unpaid' : 'refunded'), 'created_at' => $at, 'updated_at' => $at]);
-                foreach ($lines as [$p, $qty, $line]) SaleItem::create(['sale_id' => $sale->id, 'product_id' => $p->id, 'name' => $p->name, 'sku' => $p->sku, 'quantity' => $qty, 'unit_price' => $p->selling_price, 'unit_cost' => $p->cost_price, 'line_total' => $line]);
-                if ($status === 'completed') Payment::create(['business_id' => $bid, 'payable_type' => Sale::class, 'payable_id' => $sale->id, 'user_id' => $user->id, 'method' => ['cash', 'cash', 'cash', 'card', 'bank_transfer', 'card', 'bank_transfer'][mt_rand(0, 6)], 'amount' => $total, 'received' => $total, 'currency' => 'USD', 'exchange_rate' => 4047, 'created_at' => $at]);
+                foreach ($lines as [$p, $qty, $line]) {
+                    SaleItem::create(['sale_id' => $sale->id, 'product_id' => $p->id, 'name' => $p->name, 'sku' => $p->sku, 'quantity' => $qty, 'unit_price' => $p->selling_price, 'unit_cost' => $p->cost_price, 'line_total' => $line]);
+                }
+                if ($status === 'completed') {
+                    Payment::create(['business_id' => $bid, 'payable_type' => Sale::class, 'payable_id' => $sale->id, 'user_id' => $user->id, 'method' => ['cash', 'cash', 'cash', 'card', 'bank_transfer', 'card', 'bank_transfer'][mt_rand(0, 6)], 'amount' => $total, 'received' => $total, 'currency' => 'USD', 'exchange_rate' => 4047, 'created_at' => $at]);
+                }
             }
         }
         foreach (['rent' => [500, 600], 'salaries' => [1000, 1400], 'utilities' => [60, 180], 'marketing' => [40, 220], 'transport' => [15, 80], 'supplies' => [10, 60]] as $cat => [$lo, $hi]) {
-            for ($i = 0; $i < 3; $i++) Expense::create(['business_id' => $bid, 'branch_id' => $branch->id, 'user_id' => $cashiers->first()->id, 'reference' => 'EXP-'.str_pad((string) (3001 + Expense::withoutGlobalScopes()->count()), 5, '0', STR_PAD_LEFT), 'category' => $cat, 'amount' => mt_rand($lo * 100, $hi * 100) / 100, 'currency' => 'USD', 'exchange_rate' => 4047, 'payment_method' => 'bank_transfer', 'date' => now()->subDays($i * 20 + mt_rand(0, 9))->toDateString(), 'status' => 'approved']);
+            for ($i = 0; $i < 3; $i++) {
+                Expense::create(['business_id' => $bid, 'branch_id' => $branch->id, 'user_id' => $cashiers->first()->id, 'reference' => 'EXP-'.str_pad((string) (3001 + Expense::withoutGlobalScopes()->count()), 5, '0', STR_PAD_LEFT), 'category' => $cat, 'amount' => mt_rand($lo * 100, $hi * 100) / 100, 'currency' => 'USD', 'exchange_rate' => 4047, 'payment_method' => 'bank_transfer', 'date' => now()->subDays($i * 20 + mt_rand(0, 9))->toDateString(), 'status' => 'approved']);
+            }
         }
         InventoryMovement::create(['business_id' => $bid, 'branch_id' => $branch->id, 'product_id' => $products[2]->id, 'user_id' => $cashiers->first()->id, 'type' => 'adjustment', 'quantity' => 12, 'quantity_after' => 36, 'reason' => 'Stock recount', 'reference' => 'ADJ-100']);
 
@@ -132,7 +163,7 @@ class DemoDataSeeder extends Seeder
                 'branch_id' => $branch->id,
                 'supplier_id' => $sup->id,
                 'user_id' => $admin->id,
-                'number' => 'PO-' . (20000 + $purchaseSeq++),
+                'number' => 'PO-'.(20000 + $purchaseSeq++),
                 'total' => $total,
                 'currency' => 'USD',
                 'exchange_rate' => 4047,

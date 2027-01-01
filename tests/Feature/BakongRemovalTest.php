@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use PHPUnit\Framework\Attributes\DataProvider;
 use App\Models\ActivityLog;
 use App\Models\InventoryMovement;
 use App\Models\Payment;
@@ -13,6 +12,8 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
+use KHQR\BakongKHQR;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Finder\Finder;
 use Tests\Support\SmallShop;
 use Tests\TestCase;
@@ -42,7 +43,7 @@ class BakongRemovalTest extends TestCase
     {
         $this->assertNull(config('services.bakong'));
         $this->assertArrayNotHasKey('bakong', config('sbs.permission_groups'));
-        $this->assertFalse(class_exists(\KHQR\BakongKHQR::class));
+        $this->assertFalse(class_exists(BakongKHQR::class));
         foreach (['composer.json', 'composer.lock', '.env.example', 'phpunit.xml'] as $file) {
             $this->assertStringNotContainsStringIgnoringCase('bakong', file_get_contents(base_path($file)), $file);
         }

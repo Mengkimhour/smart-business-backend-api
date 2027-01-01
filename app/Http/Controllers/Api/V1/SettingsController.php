@@ -97,7 +97,7 @@ class SettingsController extends Controller
             ],
             'business_logo' => [
                 'nullable',
-                new ImageValue(),
+                new ImageValue,
             ],
             'business_email' => [
                 'nullable',

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Casts\StoredImage;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
@@ -27,7 +28,7 @@ class Business extends Model
         'exchange_rate' => 'decimal:6',
         'tax_rate' => 'decimal:2',
         'notification_settings' => 'array',
-        'logo' => \App\Casts\StoredImage::class,
+        'logo' => StoredImage::class,
     ];
 
     public function branches(): HasMany

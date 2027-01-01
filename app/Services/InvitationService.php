@@ -7,6 +7,7 @@ use App\Models\Branch;
 use App\Models\Role;
 use App\Models\User;
 use App\Models\UserInvitation;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -27,7 +28,7 @@ class InvitationService
             ->where('business_id', $businessId)
             ->first();
 
-        if (!$role) {
+        if (! $role) {
             throw ValidationException::withMessages([
                 'role_id' => ['The selected role does not belong to your business.'],
             ]);
@@ -40,7 +41,7 @@ class InvitationService
             ]);
         }
 
-        if ($branchId !== null && !$this->branchBelongsTo($branchId, $businessId)) {
+        if ($branchId !== null && ! $this->branchBelongsTo($branchId, $businessId)) {
             throw ValidationException::withMessages([
                 'branch_id' => ['The selected branch does not belong to your business.'],
             ]);
@@ -171,7 +172,7 @@ class InvitationService
     }
 
     /** Only what emailState() needs, for a page that waits for the result. */
-    public function emailStatuses(int $businessId, array $ids): \Illuminate\Database\Eloquent\Collection
+    public function emailStatuses(int $businessId, array $ids): Collection
     {
         return UserInvitation::withoutGlobalScopes()->where('business_id', $businessId)->whereKey($ids)->orderBy('id')->get([
             'id', 'business_id', 'expires_at', 'accepted_at', 'revoked_at', 'token_encrypted',
@@ -224,13 +225,13 @@ class InvitationService
             ->first();
 
         $normalizedSuppliedEmail = $this->normalizeEmail($email);
-        if (!$invitation || $normalizedSuppliedEmail === '' || !hash_equals($this->normalizeEmail($invitation->email), $normalizedSuppliedEmail)) {
+        if (! $invitation || $normalizedSuppliedEmail === '' || ! hash_equals($this->normalizeEmail($invitation->email), $normalizedSuppliedEmail)) {
             throw ValidationException::withMessages([
                 'invitation_token' => ['Invalid invitation token or email mismatch.'],
             ]);
         }
 
-        if (!$invitation->isValid()) {
+        if (! $invitation->isValid()) {
             if ($invitation->revoked_at !== null) {
                 throw ValidationException::withMessages([
                     'invitation_token' => ['This invitation has been revoked.'],
@@ -262,14 +263,14 @@ class InvitationService
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            if (!$invitation->isValid()) {
+            if (! $invitation->isValid()) {
                 throw ValidationException::withMessages([
                     'invitation_token' => ['This invitation is no longer valid.'],
                 ]);
             }
 
             $normalizedSuppliedEmail = $this->normalizeEmail((string) ($userData['email'] ?? ''));
-            if ($normalizedSuppliedEmail === '' || !hash_equals($this->normalizeEmail($invitation->email), $normalizedSuppliedEmail)) {
+            if ($normalizedSuppliedEmail === '' || ! hash_equals($this->normalizeEmail($invitation->email), $normalizedSuppliedEmail)) {
                 throw ValidationException::withMessages([
                     'invitation_token' => ['Invalid invitation token or email mismatch.'],
                 ]);
@@ -280,7 +281,7 @@ class InvitationService
                 ->where('business_id', $invitation->business_id)
                 ->first();
 
-            if (!$role) {
+            if (! $role) {
                 throw ValidationException::withMessages([
                     'invitation_token' => ['This invitation is no longer valid.'],
                 ]);
@@ -341,7 +342,7 @@ class InvitationService
         });
     }
 
-    public function listInvitations(int $businessId): \Illuminate\Database\Eloquent\Collection
+    public function listInvitations(int $businessId): Collection
     {
         return UserInvitation::withoutGlobalScopes()
             ->where('business_id', $businessId)
