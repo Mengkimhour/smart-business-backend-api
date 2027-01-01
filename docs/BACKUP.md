@@ -53,7 +53,7 @@ Check some orders and the stock. Sales made after the backup are missing and hav
 
 ```bash
 sbs run --rm --no-deps -v "$PWD/restored:/restore" backup restore.sh files daily/2027-01-02_020000 /restore
-docker run --rm -v sbs_uploads:/to -v "$PWD/restored:/from:ro" alpine sh -c 'cp -an /from/. /to/ && chown -R 82:82 /to'
+docker run --rm -v sbs_uploads:/to -v "$PWD/restored:/from:ro" alpine sh -c 'cp -au /from/. /to/ && chown -R 82:82 /to'
 ```
 
 **The server is gone**

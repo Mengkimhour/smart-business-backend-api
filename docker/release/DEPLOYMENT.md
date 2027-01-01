@@ -124,7 +124,7 @@ curl -fsS https://shop.example.com/health/ready       # {"status":"ok",...}
 am exec backup backup.sh                              # the first backup
 ```
 
-`sbs:create-owner` asks for the password. There is no default account and no demo data.
+`sbs:create-owner` asks for the password. There is no default account and no demo data. A new business starts with **10 % tax**: the owner must check the tax and the exchange rate on the page **Settings** before the first sale.
 
 | Address | Meaning |
 | --- | --- |
@@ -192,8 +192,10 @@ Pictures:
 ```bash
 mkdir restored
 am run --rm --no-deps -v "$PWD/restored:/restore" backup restore.sh files daily/2027-01-02_020000 /restore
-docker run --rm -u 0 -v angkor-mart_uploads:/to -v "$PWD/restored:/from:ro" postgres:16-alpine sh -c 'cp -an /from/. /to/ && chown -R 82:82 /to'
+docker run --rm -u 0 -v angkor-mart_uploads:/to -v "$PWD/restored:/from:ro" postgres:16-alpine sh -c 'cp -au /from/. /to/ && chown -R 82:82 /to'
 ```
+
+This adds the missing pictures and leaves newer ones alone. Open some products and check their pictures.
 
 ## 10. Update
 
