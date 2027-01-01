@@ -21,7 +21,8 @@ class ReportCache
         }
 
         $version = self::version($businessId);
-        $value = $compute();
+        // Plain arrays and numbers only: objects cannot be read back from the cache (config/cache.php).
+        $value = json_decode(json_encode($compute(), JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION), true, flags: JSON_THROW_ON_ERROR);
 
         // When something was saved during the calculation, the result may be old: do not keep it.
         if ($version === self::version($businessId)) {

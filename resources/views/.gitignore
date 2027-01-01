@@ -1,0 +1,3 @@
+# The API has no pages of its own. "php artisan view:cache" needs this folder.
+*
+!.gitignore
