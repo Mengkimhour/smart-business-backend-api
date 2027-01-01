@@ -57,6 +57,9 @@ class ReviewedByMigrationTest extends TestCase
         DB::purge('sqlite');
         Facade::clearResolvedInstances();
         Facade::setFacadeApplication($this->previousFacadeApplication);
+        // The application of this test set its own handlers.
+        restore_error_handler();
+        restore_exception_handler();
 
         parent::tearDown();
     }

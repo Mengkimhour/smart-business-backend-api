@@ -7,12 +7,10 @@ use App\Jobs\SendPasswordResetEmail;
 use App\Models\Role;
 use App\Models\UserInvitation;
 use App\Services\InvitationService;
-use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
@@ -68,8 +66,6 @@ class EmailQueueTest extends TestCase
 
     private function work(): void
     {
-        // Each queue:work command adds its own listener. In production every worker is a new process.
-        Event::forget(JobFailed::class);
         $this->artisan('queue:work', ['connection' => 'database', '--queue' => 'emails,default', '--stop-when-empty' => true, '--sleep' => 0]);
     }
 

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use App\Models\ActivityLog;
 use App\Models\InventoryMovement;
 use App\Models\Payment;
@@ -80,7 +81,7 @@ class BakongRemovalTest extends TestCase
         return array_map(fn ($m) => [$m], ['qr', 'QR', 'bakong', 'khqr', 'bakong_khqr', 'bakong_payment', 'qr_payment', '']);
     }
 
-    /** @dataProvider removedMethods */
+    #[DataProvider('removedMethods')]
     public function test_a_removed_payment_method_is_refused_and_changes_nothing(string $method): void
     {
         $this->checkout(['APPLE' => 1], ['payment_method' => $method, 'idempotency_key' => 'old-client-1'])
@@ -119,7 +120,7 @@ class BakongRemovalTest extends TestCase
         ];
     }
 
-    /** @dataProvider sales */
+    #[DataProvider('sales')]
     public function test_a_sale_is_saved_once_with_the_right_amounts(string $method, string $currency, float $total, ?float $received, float $change): void
     {
         $extra = array_filter(['payment_method' => $method, 'currency' => $currency, 'received' => $received]) + ['idempotency_key' => "cart-{$method}-{$currency}"];
@@ -174,7 +175,7 @@ class BakongRemovalTest extends TestCase
         return [['pending'], ['needs_review']];
     }
 
-    /** @dataProvider openStatuses */
+    #[DataProvider('openStatuses')]
     public function test_nothing_decides_about_an_open_qr_payment_by_itself(string $status): void
     {
         $sale = $this->oldQrSale(['APPLE' => 3], $status);
@@ -193,7 +194,7 @@ class BakongRemovalTest extends TestCase
             ->assertJsonPath('data.0.payment_unresolved', true);
     }
 
-    /** @dataProvider openStatuses */
+    #[DataProvider('openStatuses')]
     public function test_a_manager_approves_with_a_bank_reference(string $status): void
     {
         $sale = $this->oldQrSale(['APPLE' => 1], $status);
@@ -210,7 +211,7 @@ class BakongRemovalTest extends TestCase
         $this->assertSame($status, $second->payments()->sole()->status);
     }
 
-    /** @dataProvider openStatuses */
+    #[DataProvider('openStatuses')]
     public function test_a_manager_rejects_and_the_stock_comes_back_once(string $status): void
     {
         $sale = $this->oldQrSale(['APPLE' => 1], $status);
