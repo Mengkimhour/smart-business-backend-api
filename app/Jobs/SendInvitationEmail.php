@@ -8,6 +8,7 @@ use App\Models\Business;
 use App\Models\Role;
 use App\Models\UserInvitation;
 use App\Notifications\InvitationLink;
+use App\Services\EmailDeliveryService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\Eloquent\Builder;
@@ -43,7 +44,7 @@ class SendInvitationEmail implements ShouldQueue
         return [new HandleMailErrors];
     }
 
-    public function handle(): void
+    public function handle(EmailDeliveryService $deliveries): void
     {
         // Used, revoked or expired since the click, sent already, or replaced by a newer request: nothing to do.
         $mine = $this->mine()->pending()->update(['email_status' => 'sending', 'email_attempts' => $this->attempts(), 'email_error' => null]);
@@ -54,14 +55,14 @@ class SendInvitationEmail implements ShouldQueue
         $invitation = UserInvitation::withoutGlobalScopes()->findOrFail($this->invitationId);
 
         try {
-            Notification::route('mail', $invitation->email)->notifyNow(new InvitationLink(
+            $deliveries->once($this->operation(), 'invitation', $invitation->business_id, fn () => Notification::route('mail', $invitation->email)->notifyNow(new InvitationLink(
                 (string) Business::query()->whereKey($invitation->business_id)->value('name'),
                 (string) Role::withoutGlobalScopes()->whereKey($invitation->role_id)->value('name'),
                 (string) $invitation->token_encrypted,
                 $invitation->expires_at,
                 // The same for each try: a mail program can see that a second copy is the same email.
-                "invitation-{$this->request}",
-            ));
+                $this->operation(),
+            )));
         } catch (Throwable $e) {
             // The next try starts later. After the last one failed() has the final word.
             $this->mine()->update(['email_status' => 'queued', 'email_error' => EmailFailed::from($e)->reason]);
@@ -75,7 +76,13 @@ class SendInvitationEmail implements ShouldQueue
 
     public function failed(?Throwable $e): void
     {
-        $this->mine()->update(['email_status' => 'failed', 'email_error' => $e ? EmailFailed::from($e)->reason : 'other']);
+        $reason = app(EmailDeliveryService::class)->gaveUp($this->operation(), $e ? EmailFailed::from($e)->reason : 'other');
+        $this->mine()->update(['email_status' => 'failed', 'email_error' => $reason]);
+    }
+
+    private function operation(): string
+    {
+        return "invitation-{$this->request}";
     }
 
     /** The invitation, as long as this job is its newest request and the email is not sent. */

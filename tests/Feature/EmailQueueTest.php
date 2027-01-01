@@ -500,7 +500,7 @@ class EmailQueueTest extends TestCase
 
         $this->work();
         $this->assertSame([], $this->mails, 'Another worker may still be sending it');
-        $this->travel(91)->seconds();
+        $this->travel(config('queue.connections.database.retry_after') + 1)->seconds();
         $this->work();
         $this->assertCount(1, $this->mails);
         $this->assertStatus('sent', null, $invitation);

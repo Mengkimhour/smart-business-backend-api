@@ -5,15 +5,16 @@ namespace Database\Seeders;
 use App\Models\Brand;
 use App\Models\Business;
 use App\Models\Category;
-use App\Models\Inventory;
 use App\Models\Product;
 use App\Models\Supplier;
+use App\Services\InventoryService;
 use Illuminate\Database\Seeder;
 
 class Add100ProductsSeeder extends Seeder
 {
     public function run(): void
     {
+        DemoStock::onlyForDemo();
         $business = Business::query()->orderBy('id')->first();
         $branchId = $business?->branches()->orderBy('id')->value('id');
 
@@ -295,12 +296,9 @@ class Add100ProductsSeeder extends Seeder
                 'status' => 'active',
             ]);
 
-            Inventory::create([
-                'business_id' => $businessId,
-                'branch_id' => $branchId,
-                'product_id' => $product->id,
-                'quantity' => $stock,
-            ]);
+            if ($stock > 0) {
+                app(InventoryService::class)->move($product, $branchId, (string) $stock, 'in', 'Opening stock', null, null);
+            }
 
             $created++;
         }

@@ -2,12 +2,16 @@
 
 namespace App\Notifications;
 
+use App\Exceptions\EmailFailed;
 use App\Jobs\Middleware\HandleMailErrors;
+use App\Jobs\Middleware\SendEmailOnce;
+use App\Services\EmailDeliveryService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
+use Throwable;
 
 /** Encrypted in the queue, because it holds the numbers of a business. */
 class WeeklySummary extends Notification implements ShouldBeEncrypted, ShouldQueue
@@ -18,8 +22,11 @@ class WeeklySummary extends Notification implements ShouldBeEncrypted, ShouldQue
 
     public int $timeout = 60;
 
-    /** @param array $totals result of FinancialService::totals() */
-    public function __construct(private string $business, private array $period, private array $totals, private float $expenses)
+    /**
+     * @param  array  $totals  result of FinancialService::totals()
+     * @param  string  $operation  one name per business, person and week, so a second run sends nothing
+     */
+    public function __construct(private string $business, private array $period, private array $totals, private float $expenses, private string $operation, private ?int $businessId = null)
     {
         $this->onQueue('emails');
     }
@@ -31,7 +38,12 @@ class WeeklySummary extends Notification implements ShouldBeEncrypted, ShouldQue
 
     public function middleware(): array
     {
-        return [new HandleMailErrors];
+        return [new HandleMailErrors, new SendEmailOnce($this->operation, 'weekly_summary', $this->businessId)];
+    }
+
+    public function failed(?Throwable $e): void
+    {
+        app(EmailDeliveryService::class)->gaveUp($this->operation, $e ? EmailFailed::from($e)->reason : 'other');
     }
 
     public function via(object $notifiable): array
