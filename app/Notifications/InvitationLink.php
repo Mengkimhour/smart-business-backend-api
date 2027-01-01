@@ -5,6 +5,8 @@ namespace App\Notifications;
 use Carbon\CarbonInterface;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
+use Illuminate\Support\Str;
+use Symfony\Component\Mime\Email;
 
 /** The personal link of an invitation, in English and Khmer. */
 class InvitationLink extends Notification
@@ -14,6 +16,7 @@ class InvitationLink extends Notification
         private string $role,
         private string $token,
         private CarbonInterface $expiresAt,
+        private ?string $messageId = null,
     ) {}
 
     public function via(object $notifiable): array
@@ -34,6 +37,12 @@ class InvitationLink extends Notification
             ->action('Join / ចូលរួម', $url)
             ->line("The link works once, until {$until}. Do not give it to anybody else.")
             ->line('If you do not know this business, ignore this email.')
-            ->salutation($this->business);
+            ->salutation($this->business)
+            ->withSymfonyMessage(fn (Email $email) => $this->messageId === null ? null : $email->getHeaders()->addIdHeader('Message-ID', $this->messageId.'@'.$this->domain()));
+    }
+
+    private function domain(): string
+    {
+        return Str::after((string) config('mail.from.address'), '@') ?: 'localhost';
     }
 }

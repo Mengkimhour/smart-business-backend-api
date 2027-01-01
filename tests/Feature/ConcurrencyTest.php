@@ -7,10 +7,14 @@ use App\Models\Inventory;
 use App\Models\Product;
 use App\Models\Purchase;
 use App\Models\Refund;
+use App\Models\Role;
 use App\Models\Sale;
 use App\Models\Supplier;
 use App\Models\User;
+use App\Models\UserInvitation;
 use App\Services\InventoryTransferService;
+use App\Services\InvitationService;
+use App\Services\PasswordResetService;
 use App\Services\PurchaseService;
 use App\Services\RefundService;
 use App\Services\SaleService;
@@ -19,6 +23,7 @@ use Closure;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
 use Tests\Seeders\DemoTestSeeder;
 use Throwable;
 
@@ -229,5 +234,29 @@ class ConcurrencyTest extends BaseTestCase
         $this->assertSame(2, $done);
         $this->assertSame(2.0, $this->stock($product));
         $this->assertSame(8.0, (float) Inventory::where('product_id', $product->id)->where('branch_id', $target->id)->value('quantity'));
+    }
+
+    public function test_many_clicks_make_one_email(): void
+    {
+        config(['mail.default' => 'smtp', 'cache.default' => 'database', 'auth.passwords.users.throttle' => 60]);
+        $admin = $this->user();
+        $role = Role::withoutGlobalScopes()->where('business_id', $admin->business_id)->where('slug', 'sales')->value('id');
+
+        $this->assertSame(1, $this->together(fn () => app(InvitationService::class)->createInvitation($admin->business_id, 'clicks@example.test', $role, $admin->id)));
+        $this->assertSame(1, DB::table('jobs')->count());
+
+        // The first email failed: everybody clicks on "Retry email"
+        DB::table('jobs')->delete();
+        $invitation = UserInvitation::withoutGlobalScopes()->where('email', 'clicks@example.test')->firstOrFail();
+        $invitation->update(['email_status' => 'failed']);
+        $this->assertSame(self::PROCESSES, $this->together(fn () => app(InvitationService::class)->resendEmail($invitation->id, $admin->business_id)));
+        $this->assertSame(1, DB::table('jobs')->count());
+
+        // Several workers, one job: only one of them gets it
+        $this->assertSame(1, $this->together(fn () => Queue::connection('database')->pop('emails') ?? throw new \RuntimeException('nothing to do')));
+
+        DB::table('jobs')->delete();
+        $this->assertSame(self::PROCESSES, $this->together(fn () => app(PasswordResetService::class)->request('clicks@example.test')));
+        $this->assertSame(1, DB::table('jobs')->count());
     }
 }

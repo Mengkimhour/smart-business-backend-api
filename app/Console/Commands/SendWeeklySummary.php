@@ -23,7 +23,7 @@ class SendWeeklySummary extends Command
     {
         $today = BusinessTime::now();
         $period = $periods->bounds('custom', $today->subDays(7)->toDateString(), $today->subDay()->toDateString());
-        $sent = 0;
+        $queued = 0;
 
         foreach (Business::query()->orderBy('id')->get() as $business) {
             if (! $notifications->enabled($business->id, 'notify_reports', false)) {
@@ -41,15 +41,15 @@ class SendWeeklySummary extends Command
             foreach ($admins as $admin) {
                 try {
                     $admin->notify($summary);
-                    $sent++;
+                    $queued++;
                 } catch (Throwable $exception) {
-                    // One wrong address must not stop the emails of the others.
-                    Log::warning('Weekly report email failed.', ['user_id' => $admin->id, 'message' => $exception->getMessage()]);
+                    // One problem must not stop the reports of the others.
+                    Log::warning('Weekly report was not queued.', ['user_id' => $admin->id, 'message' => $exception->getMessage()]);
                 }
             }
         }
 
-        $this->info("Sent {$sent} weekly report(s).");
+        $this->info("Queued {$queued} weekly report(s). The queue worker sends them.");
 
         return self::SUCCESS;
     }

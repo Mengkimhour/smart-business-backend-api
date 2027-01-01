@@ -16,6 +16,11 @@ class Kernel extends ConsoleKernel
         $schedule->command('reports:weekly-summary')
             ->weeklyOn(1, '08:00')
             ->timezone(config('sbs.timezone'));
+
+        // Emails: say in the log when they are not sent, and do not keep old data.
+        $schedule->command('emails:status --warn')->everyFiveMinutes();
+        $schedule->command('invitations:forget-links')->daily();
+        $schedule->command('queue:prune-failed --hours=720')->daily();
     }
 
     protected function commands(): void

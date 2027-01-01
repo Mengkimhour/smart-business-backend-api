@@ -12,6 +12,14 @@ use Tests\TestCase;
 
 class PasswordResetTest extends TestCase
 {
+    private const ANSWER = 'If an account exists with this email address, a password reset link will be sent.';
+
+    /** What the queue worker does with the waiting jobs. */
+    private function work(): void
+    {
+        $this->artisan('queue:work', ['--queue' => 'emails,default', '--stop-when-empty' => true]);
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -67,9 +75,10 @@ class PasswordResetTest extends TestCase
             ->assertJsonPath('success', true)
             ->assertJsonPath(
                 'message',
-                'If an account exists, a reset link has been sent.'
+                self::ANSWER
             );
 
+        $this->work();
         $this->assertDatabaseHas('password_reset_tokens', [
             'email' => 'sokha@sbs.com',
         ]);
@@ -84,9 +93,10 @@ class PasswordResetTest extends TestCase
             ->assertJsonPath('success', true)
             ->assertJsonPath(
                 'message',
-                'If an account exists, a reset link has been sent.'
+                self::ANSWER
             );
 
+        $this->work();
         $this->assertDatabaseMissing('password_reset_tokens', [
             'email' => 'unknown@example.com',
         ]);
@@ -258,12 +268,8 @@ class PasswordResetTest extends TestCase
 
     public function test_forgot_password_returns_generic_response_when_mail_delivery_throws(): void
     {
-        Password::shouldReceive('sendResetLink')
-            ->once()
-            ->with(['email' => 'sokha@sbs.com'])
-            ->andThrow(
-                new \RuntimeException('SMTP connection failed')
-            );
+        // Nothing listens on this port
+        config(['mail.default' => 'smtp', 'mail.mailers.smtp.host' => '127.0.0.1', 'mail.mailers.smtp.port' => 1]);
 
         $this->postJson('/api/v1/auth/forgot-password', [
             'email' => 'sokha@sbs.com',
@@ -272,8 +278,12 @@ class PasswordResetTest extends TestCase
             ->assertJsonPath('success', true)
             ->assertJsonPath(
                 'message',
-                'If an account exists, a reset link has been sent.'
+                self::ANSWER
             );
+
+        // The error belongs to the worker: the email waits for the next try.
+        $this->work();
+        $this->assertDatabaseHas('jobs', ['queue' => 'emails', 'attempts' => 1]);
     }
 
     public function test_password_reset_throttling(): void
