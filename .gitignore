@@ -26,6 +26,6 @@ compose.mysql.backup.yaml
 # Backup files
 *.bak
 
-# Uploaded KHQR images
+# Old payment images from the time of Bakong KHQR (customer data)
 /storage/app/public/khqr/
 /storage/app/public/khqr-receipts/

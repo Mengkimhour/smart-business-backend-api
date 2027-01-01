@@ -29,7 +29,6 @@
         <env name="DB_USERNAME" value="sail"/>
 
         <!-- Testing Configuration -->
-        <env name="BAKONG_DRIVER" value="mock" force="true"/>
         <env name="BCRYPT_ROUNDS" value="4"/>
         <env name="CACHE_DRIVER" value="array"/>
         <env name="QUEUE_CONNECTION" value="sync"/>

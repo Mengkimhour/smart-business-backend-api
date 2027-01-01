@@ -52,8 +52,8 @@ class FinancialRulesTest extends TestCase
         $first = $this->sell(['APPLE' => 10], ['discount_percent' => 10]);
         // Sale 2: 4 breads by card. 5.00, tax 0.50, cost 2.00
         $this->sell(['BREAD' => 4], ['payment_method' => 'card']);
-        // Not revenue: a QR order that is not paid, and a cancelled order.
-        $this->sell(['APPLE' => 50], ['payment_method' => 'qr']);
+        // Not revenue: an old QR order that is not paid, and a cancelled order.
+        $this->oldQrSale(['APPLE' => 50]);
         $cancelled = $this->sell(['APPLE' => 5]);
         $this->patchJson("/api/v1/orders/{$cancelled->id}", ['status' => 'cancelled'])->assertOk();
         // Refund 2 of the 10 apples: net 3.60, tax 0.36, cost 2.00 goes back to stock
@@ -100,13 +100,15 @@ class FinancialRulesTest extends TestCase
             Payment::where('status', 'paid')->where('payable_type', Sale::class)->sum('amount') - Refund::sum('total'), 0.001);
     }
 
-    public function test_an_unpaid_qr_order_counts_only_after_the_payment(): void
+    public function test_an_unpaid_old_qr_order_counts_only_after_the_approval(): void
     {
-        $sale = $this->sell(['APPLE' => 1], ['payment_method' => 'qr']);
+        $sale = $this->oldQrSale(['APPLE' => 1]);
         $this->assertEquals(0, $this->report()['sales']['revenue']);
         $this->assertEquals(0, $this->dashboard()['kpis']['revenue']['value']);
 
-        $this->postJson('/api/v1/payments/'.$sale->payments()->value('id').'/mock-confirm')->assertOk();
+        $this->postJson('/api/v1/payments/'.$sale->payments()->value('id').'/review', [
+            'decision' => 'approve', 'reference' => 'BANK-1', 'note' => 'seen on the bank statement',
+        ])->assertOk();
         $this->assertEquals(2, $this->report()['sales']['revenue']);
         $this->assertEquals(2, $this->dashboard()['kpis']['revenue']['value']);
     }
@@ -173,7 +175,7 @@ class FinancialRulesTest extends TestCase
     {
         $customer = $this->customer();
         $sale = $this->sell(['APPLE' => 10], ['customer_id' => $customer->id]); // 22.00
-        $this->sell(['APPLE' => 1], ['customer_id' => $customer->id, 'payment_method' => 'qr']);
+        $this->oldQrSale(['APPLE' => 1], extra: ['customer_id' => $customer->id]);
         $this->postJson("/api/v1/orders/{$sale->id}/refunds", [
             'items' => [['sale_item_id' => $sale->items()->value('id'), 'qty' => 5]], 'method' => 'cash', 'reason' => 'x',
         ])->assertCreated();

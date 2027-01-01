@@ -134,10 +134,7 @@ class AccessControlTest extends TestCase
         }
 
         $this->as('sales');
-        $this->getJson('/api/v1/pos/config')->assertOk()->assertJsonPath('data.qr.enabled', true);
         $this->getJson('/api/v1/branches')->assertForbidden();
-        $this->as('warehouse');
-        $this->getJson('/api/v1/pos/config')->assertForbidden();
     }
 
     /** The permission of each endpoint, for every standard role. */

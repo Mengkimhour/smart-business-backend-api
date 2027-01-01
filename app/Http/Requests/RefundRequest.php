@@ -19,7 +19,7 @@ class RefundRequest extends FormRequest
             'items.*.sale_item_id' => ['required', 'integer', 'distinct'],
             'items.*.qty' => ['required', 'numeric', 'gt:0', 'regex:/^\d{1,9}(\.\d{1,3})?$/'],
             'items.*.restock' => ['nullable', 'boolean'],
-            'method' => ['required', 'in:cash,card,qr,bank_transfer'],
+            'method' => ['required', 'in:cash,card,bank_transfer'],
             'reason' => ['required', 'string', 'max:255'],
             'external_reference' => ['nullable', 'string', 'max:100'],
             'idempotency_key' => ['nullable', 'string', 'min:8', 'max:80'],

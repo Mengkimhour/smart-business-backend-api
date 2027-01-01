@@ -60,20 +60,15 @@ class CheckoutRulesTest extends TestCase
     public function test_every_payment_method_works_in_both_currencies(): void
     {
         // 2.00 + 10% tax = 2.20 USD = 8800 KHR
-        foreach (['cash', 'card', 'bank_transfer', 'qr'] as $method) {
+        foreach (['cash', 'card', 'bank_transfer'] as $method) {
             foreach (['USD' => 2.2, 'KHR' => 8800.0] as $currency => $total) {
                 $data = $this->checkout(['APPLE' => 1], ['payment_method' => $method, 'currency' => $currency])->assertCreated()->json('data');
                 $this->assertEquals($total, $data['total_in_currency'], "$method $currency");
                 $this->assertEquals(2.2, $data['total']);
                 $this->assertSame($currency, $data['payment_currency']);
-
-                if ($method === 'qr') {
-                    $this->assertNull($data['received']);
-                    $this->assertSame('pending', $data['status']);
-                } else {
-                    $this->assertEquals($total, $data['received']);
-                    $this->assertEquals(0, $data['change']);
-                }
+                $this->assertSame(['completed', 'paid'], [$data['status'], $data['payment_status']]);
+                $this->assertEquals($total, $data['received']);
+                $this->assertEquals(0, $data['change']);
             }
         }
     }

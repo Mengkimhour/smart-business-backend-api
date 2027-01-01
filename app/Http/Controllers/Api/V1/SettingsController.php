@@ -6,15 +6,12 @@ use App\Http\Controllers\Controller;
 use App\Models\Business;
 use App\Rules\ImageValue;
 use App\Services\ActivityLogger;
-use App\Services\Bakong\BakongAccountVerificationService;
 use App\Services\CurrencyService;
 use App\Services\PreferenceService;
 use App\Support\ApiResponse;
 use App\Support\BusinessTime;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
-use InvalidArgumentException;
 
 class SettingsController extends Controller
 {
@@ -144,26 +141,6 @@ class SettingsController extends Controller
                 'max:200',
             ],
 
-            // Bakong Individual merchant configuration.
-            'bakong_account_id' => [
-                'sometimes',
-                'nullable',
-                'string',
-                'max:32',
-            ],
-            'bakong_merchant_name' => [
-                'sometimes',
-                'nullable',
-                'string',
-                'max:25',
-            ],
-            'bakong_merchant_city' => [
-                'sometimes',
-                'nullable',
-                'string',
-                'max:15',
-            ],
-
             'notify_low_stock' => [
                 'sometimes',
                 'boolean',
@@ -177,27 +154,6 @@ class SettingsController extends Controller
                 'boolean',
             ],
         ]);
-
-        $bakongFields = [
-            'bakong_account_id',
-            'bakong_merchant_name',
-            'bakong_merchant_city',
-        ];
-
-        $hasBakongFields = array_intersect(
-            $bakongFields,
-            array_keys($data)
-        ) !== [];
-
-        if (
-            $hasBakongFields
-            && !$request->user()->hasPermission('bakong.update')
-        ) {
-            return ApiResponse::error(
-                'You do not have permission to perform this action.',
-                403
-            );
-        }
 
         $b = $request->user()->business;
 
@@ -238,9 +194,6 @@ class SettingsController extends Controller
                     'tax_rate',
                     'low_stock_threshold',
                     'receipt_footer',
-                    'bakong_account_id',
-                    'bakong_merchant_name',
-                    'bakong_merchant_city',
                 ], true)
             ) {
                 $attrs[$key] = $value;
@@ -263,24 +216,7 @@ class SettingsController extends Controller
             );
         }
 
-        if (array_key_exists('bakong_account_id', $data)) {
-            DB::transaction(function () use ($b, $attrs, $data) {
-                $current = Business::query()
-                    ->whereKey($b->getKey())
-                    ->lockForUpdate()
-                    ->firstOrFail();
-
-                if ($data['bakong_account_id'] !== $current->bakong_account_id) {
-                    $attrs['bakong_verification_status'] = 'unverified';
-                    $attrs['bakong_verified_at'] = null;
-                }
-
-                $current->update($attrs);
-            });
-            $b->refresh();
-        } else {
-            $b->update($attrs);
-        }
+        $b->update($attrs);
 
         if (isset($financial['exchange_rate'])) {
             $currency->setRate(
@@ -301,31 +237,6 @@ class SettingsController extends Controller
         return ApiResponse::success(
             $this->serialize($b->fresh()),
             'Settings saved'
-        );
-    }
-
-    /**
-     * POST /settings/bakong/verify
-     * Verify the authenticated business's Bakong merchant account.
-     */
-    public function verifyBakongAccount(
-        Request $request,
-        BakongAccountVerificationService $verification
-    ) {
-        $business = $request->user()->business;
-
-        try {
-            $result = $verification->verify($business);
-        } catch (InvalidArgumentException $e) {
-            return ApiResponse::error(
-                $e->getMessage(),
-                422
-            );
-        }
-
-        return ApiResponse::success(
-            $result,
-            'Bakong account verification completed'
         );
     }
 
@@ -383,15 +294,6 @@ class SettingsController extends Controller
             'tax_rate' => (float) $b->tax_rate,
             'low_stock_threshold' => $b->low_stock_threshold,
             'receipt_footer' => $b->receipt_footer,
-
-            // Business-specific Bakong merchant configuration.
-            'bakong_account_id' => $b->bakong_account_id,
-            'bakong_merchant_name' => $b->bakong_merchant_name,
-            'bakong_merchant_city' => $b->bakong_merchant_city,
-
-            // Bakong account verification.
-            'bakong_verification_status' => $b->bakong_verification_status,
-            'bakong_verified_at' => $b->bakong_verified_at?->toISOString(),
 
             'notify_low_stock' => $n['notify_low_stock'] ?? true,
             'notify_orders' => $n['notify_orders'] ?? true,

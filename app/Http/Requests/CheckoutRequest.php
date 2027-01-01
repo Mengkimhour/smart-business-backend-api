@@ -18,7 +18,7 @@ class CheckoutRequest extends FormRequest
             'customer_id' => ['nullable', 'integer'],
             'branch_id' => ['nullable', 'integer'],
             'discount_percent' => ['nullable', 'numeric', 'min:0', 'max:100', 'regex:/^\d{1,3}(\.\d{1,2})?$/'],
-            'payment_method' => ['required', 'in:cash,card,qr,bank_transfer'],
+            'payment_method' => ['required', 'in:cash,card,bank_transfer'],
             'received' => ['nullable', 'numeric', 'min:0'],
             'currency' => ['nullable', 'in:USD,KHR'],
             // Refunds have their own endpoint: POST orders/{id}/refunds.
@@ -29,5 +29,10 @@ class CheckoutRequest extends FormRequest
             'expected_total' => ['nullable', 'numeric', 'min:0'],
             'note' => ['nullable', 'string', 'max:500'],
         ];
+    }
+
+    public function messages(): array
+    {
+        return ['payment_method.in' => 'This payment method is not available. Choose cash, card or bank transfer.'];
     }
 }

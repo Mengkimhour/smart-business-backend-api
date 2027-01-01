@@ -14,6 +14,7 @@ use App\Services\InventoryTransferService;
 use App\Services\PurchaseService;
 use App\Services\RefundService;
 use App\Services\SaleService;
+use App\Services\UnresolvedPaymentService;
 use Closure;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
@@ -174,6 +175,30 @@ class ConcurrencyTest extends BaseTestCase
         $this->assertGreaterThanOrEqual(1, $done);
         $this->assertSame(20.0, $this->stock($product), 'the stock comes back exactly once');
         $this->assertSame(Refund::where('sale_id', $sale->id)->exists() ? 'completed' : 'cancelled', $sale->fresh()->status);
+    }
+
+    public function test_an_order_is_cancelled_only_once(): void
+    {
+        $product = $this->product('SKU-1005', 20);
+        $sale = $this->checkout($product, 4);
+        $this->together(fn () => app(SaleService::class)->cancel($sale, $this->user()));
+        $this->assertSame(20.0, $this->stock($product));
+        $this->assertSame('cancelled', $sale->fresh()->status);
+    }
+
+    public function test_an_old_qr_payment_is_rejected_only_once(): void
+    {
+        $product = $this->product('SKU-1001', 20);
+        $sale = $this->checkout($product, 4);
+        $sale->update(['status' => 'pending', 'payment_status' => 'unpaid']);
+        $payment = $sale->payments()->sole();
+        $payment->update(['method' => 'qr', 'status' => 'pending']);
+
+        $this->assertSame(1, $this->together(
+            fn () => app(UnresolvedPaymentService::class)->review($payment, $this->user(), false, null, 'no money')
+        ));
+        $this->assertSame(20.0, $this->stock($product));
+        $this->assertSame('cancelled', $payment->fresh()->status);
     }
 
     public function test_a_purchase_is_received_and_paid_once(): void

@@ -6,12 +6,9 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\PaymentResource;
 use App\Models\Payment;
 use App\Models\Sale;
-use App\Models\User;
-use App\Services\Bakong\BakongPaymentService;
-use App\Services\Bakong\MockPaymentConfirmationService;
+use App\Services\UnresolvedPaymentService;
 use App\Support\ApiResponse;
 use Illuminate\Http\Request;
-use InvalidArgumentException;
 
 class PaymentController extends Controller
 {
@@ -56,22 +53,8 @@ class PaymentController extends Controller
         );
     }
 
-    /** Ask the bank for the status of a QR payment. The POS calls this while the QR code is shown. */
-    public function check(int $id, BakongPaymentService $bakong)
-    {
-        $payment = $this->qrPayment($id);
-
-        try {
-            $payment = $bakong->check($payment);
-        } catch (InvalidArgumentException) {
-            abort(503, 'QR payments cannot be checked on this server now.');
-        }
-
-        return ApiResponse::success($this->withSale($payment));
-    }
-
-    /** A manager approves or rejects a payment without a clear bank answer. */
-    public function review(int $id, Request $request, BakongPaymentService $bakong)
+    /** A manager approves or rejects an old QR payment that has no final result. No bank is asked. */
+    public function review(int $id, Request $request, UnresolvedPaymentService $payments)
     {
         $data = $request->validate([
             'decision' => ['required', 'in:approve,reject'],
@@ -86,18 +69,18 @@ class PaymentController extends Controller
             'You do not have permission to perform this action.'
         );
 
-        $payment = $bakong->review(
-            $this->qrPayment($id), $request->user(), $approve, $data['reference'] ?? null, $data['note']
+        $payment = $payments->review(
+            $this->oldQrPayment($id), $request->user(), $approve, $data['reference'] ?? null, $data['note']
         );
 
         return ApiResponse::success($this->withSale($payment), $approve ? 'Payment approved' : 'Payment rejected');
     }
 
-    private function qrPayment(int $id): Payment
+    private function oldQrPayment(int $id): Payment
     {
         return Payment::query()
             ->where('business_id', request()->user()->business_id)
-            ->where('method', 'qr')
+            ->where('method', UnresolvedPaymentService::HISTORICAL_METHOD)
             ->where('payable_type', Sale::class)
             ->findOrFail($id);
     }
@@ -110,46 +93,5 @@ class PaymentController extends Controller
             'payment' => new PaymentResource($payment),
             'sale' => $sale->only('id', 'number', 'status', 'payment_status'),
         ];
-    }
-
-    /**
-     * Simulate a successful mock QR payment.
-     */
-    public function mockConfirm(
-        int $id,
-        Request $request,
-        MockPaymentConfirmationService $confirmation
-    ) {
-        // Mock confirmation is only allowed in local/testing
-        // environments when the configured Bakong driver is mock.
-        if (
-            ! app()->environment('local', 'testing')
-            || config('services.bakong.driver') !== 'mock'
-        ) {
-            abort(404);
-        }
-
-        $user = $request->user();
-
-        abort_unless($user instanceof User, 401);
-
-        // Only allow access to payments belonging to this business.
-        $payment = Payment::query()
-            ->where('business_id', $user->business_id)
-            ->findOrFail($id);
-
-        $result = $confirmation->confirm($payment->id, $user);
-
-        return ApiResponse::success([
-            'payment' => new PaymentResource($result['payment']),
-            'sale' => [
-                'id' => $result['sale']->id,
-                'number' => $result['sale']->number,
-                'status' => $result['sale']->status,
-                'payment_status' => $result['sale']->payment_status,
-            ],
-            'already_confirmed' => $result['already_confirmed'],
-            'expired' => $result['expired'],
-        ]);
     }
 }

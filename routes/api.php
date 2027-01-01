@@ -231,11 +231,6 @@ Route::prefix('v1')->group(function () {
         )->middleware('permission:roles.view');
 
         // POS checkout.
-        Route::get(
-            'pos/config',
-            [PosController::class, 'config']
-        )->middleware('permission:sales.create');
-
         Route::post(
             'pos/checkout',
             [PosController::class, 'checkout']
@@ -425,31 +420,13 @@ Route::prefix('v1')->group(function () {
             ->middleware('permission:payments.view')
             ->whereNumber('id');
 
-        // The POS asks for the status of the QR payment it has just created.
-        Route::post(
-            'payments/{id}/check',
-            [PaymentController::class, 'check']
-        )
-            ->middleware('permission:sales.create,payments.approve')
-            ->whereNumber('id');
-
-        // Manual decision when the bank gives no clear answer.
+        // Manual decision about an old QR payment without a final result.
         Route::post(
             'payments/{id}/review',
             [PaymentController::class, 'review']
         )
             ->middleware('permission:payments.approve,payments.reject')
             ->whereNumber('id');
-
-        // Development/testing only: mock confirmation endpoint.
-        if (app()->environment(['local', 'testing'])) {
-            Route::post(
-                'payments/{id}/mock-confirm',
-                [PaymentController::class, 'mockConfirm']
-            )
-                ->middleware('permission:payments.approve')
-                ->whereNumber('id');
-        }
 
         // Settings.
         Route::get(
@@ -461,12 +438,6 @@ Route::prefix('v1')->group(function () {
             'settings',
             [SettingsController::class, 'update']
         )->middleware('permission:settings.update');
-
-        // Bakong merchant account verification.
-        Route::post(
-            'settings/bakong/verify',
-            [SettingsController::class, 'verifyBakongAccount']
-        )->middleware('permission:bakong.update');
 
         // Preferences.
         Route::get(

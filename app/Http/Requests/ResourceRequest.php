@@ -13,6 +13,14 @@ class ResourceRequest extends FormRequest
 {
     public function authorize(): bool { return true; } // permission enforced by route middleware
 
+    /** An old expense may keep the method "qr". A new or changed expense cannot use it. */
+    private static function expenseMethods(?int $id): array
+    {
+        $old = $id ? \App\Models\Expense::query()->whereKey($id)->value('payment_method') : null;
+
+        return array_filter(array_unique(['cash', 'card', 'bank_transfer', $old]));
+    }
+
     public static function rulesFor(string $resource, ?int $id, int $businessId, bool $isSuperAdmin = false): array
     {
         $status = ['sometimes', 'in:active,inactive'];
@@ -33,7 +41,7 @@ class ResourceRequest extends FormRequest
             'suppliers' => ['name' => ['required', 'string', 'max:150'], 'contact_name' => ['nullable', 'string', 'max:100'], 'email' => ['nullable', 'email'], 'phone' => ['nullable', 'string', 'max:40'], 'address' => ['nullable', 'string', 'max:500'], 'status' => $status],
             'customers' => ['name' => ['required', 'string', 'max:150'], 'email' => ['nullable', 'email'], 'phone' => ['nullable', 'string', 'max:40'], 'address' => ['nullable', 'string', 'max:500'], 'type' => ['sometimes', 'in:retail,wholesale'], 'status' => $status],
             'branches' => ['name' => ['required', 'string', 'max:100'], 'code' => ['required', 'string', 'max:30', Rule::unique('branches', 'code')->where('business_id', $businessId)->ignore($id)], 'address' => ['nullable', 'string', 'max:500'], 'phone' => ['nullable', 'string', 'max:40'], 'manager' => ['nullable', 'string', 'max:100'], 'status' => $status],
-            'expenses' => ['category' => ['required', 'string', 'max:40'], 'amount' => ['required', 'numeric', 'gt:0', 'max:9999999999'], 'date' => ['required', 'date_format:Y-m-d'], 'payment_method' => ['sometimes', 'in:cash,card,bank_transfer,qr'], 'status' => ['sometimes', 'in:pending,approved,rejected'], 'note' => ['nullable', 'string', 'max:500'], 'currency' => ['nullable', 'in:USD,KHR'], 'branch_id' => ['nullable', 'integer', Rule::exists('branches', 'id')->where('business_id', $businessId)]],
+            'expenses' => ['category' => ['required', 'string', 'max:40'], 'amount' => ['required', 'numeric', 'gt:0', 'max:9999999999'], 'date' => ['required', 'date_format:Y-m-d'], 'payment_method' => ['sometimes', Rule::in(self::expenseMethods($id))], 'status' => ['sometimes', 'in:pending,approved,rejected'], 'note' => ['nullable', 'string', 'max:500'], 'currency' => ['nullable', 'in:USD,KHR'], 'branch_id' => ['nullable', 'integer', Rule::exists('branches', 'id')->where('business_id', $businessId)]],
             'users' => ['name' => ['required', 'string', 'max:100'], 'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($id)], 'phone' => ['nullable', 'string', 'max:40'], 'avatar' => ['nullable', new ImageValue()], 'role_id' => [
                 'required',
                 'integer',

@@ -91,7 +91,7 @@ class PurchaseController extends Controller
         $data = $request->validate($this->rules() + [
             'payment_status' => ['nullable', 'in:paid,unpaid,partial'],
             'amount_paid' => ['nullable', 'numeric', 'min:0'],
-            'payment_method' => ['nullable', 'in:cash,card,bank_transfer,qr'],
+            'payment_method' => ['nullable', 'in:cash,card,bank_transfer'],
             'payment_reference' => ['nullable', 'string', 'max:80'],
         ]);
 
@@ -129,7 +129,7 @@ class PurchaseController extends Controller
     {
         $data = $request->validate([
             'amount' => ['required', 'numeric', 'gt:0', 'decimal:0,2'],
-            'method' => ['required', 'in:cash,card,bank_transfer,qr'],
+            'method' => ['required', 'in:cash,card,bank_transfer'],
             'reference' => ['nullable', 'string', 'max:80'],
         ]);
 
