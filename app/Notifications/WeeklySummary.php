@@ -2,13 +2,37 @@
 
 namespace App\Notifications;
 
+use App\Jobs\Middleware\HandleMailErrors;
+use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldBeEncrypted;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
 
-class WeeklySummary extends Notification
+/** Encrypted in the queue, because it holds the numbers of a business. */
+class WeeklySummary extends Notification implements ShouldBeEncrypted, ShouldQueue
 {
+    use Queueable;
+
+    public int $tries = 3;
+
+    public int $timeout = 60;
+
     /** @param array $totals result of FinancialService::totals() */
-    public function __construct(private string $business, private array $period, private array $totals, private float $expenses) {}
+    public function __construct(private string $business, private array $period, private array $totals, private float $expenses)
+    {
+        $this->onQueue('emails');
+    }
+
+    public function backoff(): array
+    {
+        return [15, 60];
+    }
+
+    public function middleware(): array
+    {
+        return [new HandleMailErrors];
+    }
 
     public function via(object $notifiable): array
     {

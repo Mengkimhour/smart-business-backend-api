@@ -220,7 +220,9 @@ class GoogleLinkingTest extends TestCase
         Notification::fake();
         Sanctum::actingAs($this->user('dara@sbs.com'), ['*']);
         $form = ['email' => 'New.Person@gmail.com', 'role_id' => Role::query()->where('slug', 'sales')->value('id')];
-        $answer = $this->postJson('/api/v1/auth/invitations', $form)->assertCreated()->assertJsonPath('data.email_status', 'sent');
+        $answer = $this->postJson('/api/v1/auth/invitations', $form)->assertCreated()->assertJsonPath('data.email_status', 'queued');
+        Notification::assertNothingSent();
+        $this->artisan('queue:work', ['--queue' => 'emails', '--stop-when-empty' => true]);
 
         Notification::assertSentOnDemandTimes(InvitationLink::class, 1);
         Notification::assertSentOnDemand(InvitationLink::class, function ($email, $channels, $to) use ($answer) {
@@ -243,7 +245,9 @@ class GoogleLinkingTest extends TestCase
 
         // Nothing listens on this port
         config(['mail.default' => 'smtp', 'mail.mailers.smtp.host' => '127.0.0.1', 'mail.mailers.smtp.port' => 1]);
-        $answer = $send('b@gmail.com')->assertJsonPath('data.email_status', 'failed');
+        $answer = $send('b@gmail.com')->assertJsonPath('data.email_status', 'queued');
+        $this->artisan('queue:work', ['--queue' => 'emails', '--stop-when-empty' => true]);
+        $this->assertDatabaseHas('user_invitations', ['email' => 'b@gmail.com', 'email_status' => 'queued', 'email_error' => 'connection']);
         $this->postJson('/api/v1/auth/invitations/preview', ['token' => $answer->json('data.token')])->assertOk();
     }
 

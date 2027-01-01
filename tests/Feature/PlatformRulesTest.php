@@ -45,6 +45,8 @@ class PlatformRulesTest extends TestCase
         Mailer::fake();
         $user = $this->staff['sales'];
         $this->postJson('/api/v1/auth/forgot-password', ['email' => strtoupper($user->email)])->assertOk();
+        Mailer::assertNothingSent();
+        $this->artisan('queue:work', ['--queue' => 'emails', '--stop-when-empty' => true]);
 
         Mailer::assertSentTo($user, ResetPassword::class, function ($mail) use ($user) {
             $url = $mail->toMail($user)->actionUrl;

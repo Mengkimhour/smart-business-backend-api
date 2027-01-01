@@ -118,6 +118,17 @@ Route::prefix('v1')->group(function () {
                 [AuthController::class, 'listInvitations']
             );
 
+            // Small and fast: a page asks this while an email is on its way.
+            Route::get(
+                'invitations/email-status',
+                [AuthController::class, 'invitationEmailStatus']
+            );
+
+            Route::post(
+                'invitations/{id}/resend',
+                [AuthController::class, 'resendInvitation']
+            )->whereNumber('id');
+
             Route::delete(
                 'invitations/{id}',
                 [AuthController::class, 'revokeInvitation']

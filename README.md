@@ -36,7 +36,7 @@ The API answers on <http://localhost:8000/api/v1/settings/public>. The API descr
 
 Set `WWWUSER` and `WWWGROUP` in `.env` to your own IDs (`id -u`, `id -g`) if they are not 1000.
 
-Without Docker: install PostgreSQL 16, set `DB_HOST=127.0.0.1` in `.env`, then run `composer install` and the same `php artisan` commands. Start the server with `php artisan serve` and the scheduler with `php artisan schedule:work`.
+Without Docker: install PostgreSQL 16, set `DB_HOST=127.0.0.1` in `.env`, then run `composer install` and the same `php artisan` commands. Start the server with `php artisan serve`, the scheduler with `php artisan schedule:work` and the queue worker with `php artisan queue:work database --queue=emails,default --sleep=1 --tries=3 --timeout=60`. Without the worker no email is sent.
 
 **Demo data.** In the `local` environment `--seed` creates a demo business and one user for each role, for example `sokha@sbs.com` (owner), `vanna@sbs.com` (manager) and `piseth@sbs.com` (cashier). They share one password: `DEMO_USER_PASSWORD` from `.env`, or the default in `config/sbs.php` when it is empty. Demo data is never created in any other environment.
 
@@ -55,7 +55,8 @@ Without Docker: install PostgreSQL 16, set `DB_HOST=127.0.0.1` in `.env`, then r
 | `CACHE_DRIVER` | `database`. Use a shared cache when you run more than one server. |
 | `API_REQUESTS_PER_MINUTE` | Limit for one signed-in user (300). |
 | `SIGN_IN_REQUESTS_PER_MINUTE` | Limit for sign-ins and password resets from one address (20). |
-| `MAIL_*` | Needed for password resets and the weekly summary. `MAIL_MAILER=log` only writes emails to `storage/logs`. |
+| `QUEUE_CONNECTION` | `database`. Emails wait in the table `jobs` for the queue worker. |
+| `MAIL_*` | Needed for invitations, password resets and the weekly summary. `MAIL_MAILER=log` only writes emails to `storage/logs`. |
 | `GOOGLE_*` | Google sign-in. The page shows a clear message when it is empty. |
 | `DEMO_USER_PASSWORD` | Password of the demo users (local only). |
 
@@ -74,7 +75,7 @@ Google only says who somebody is. It never gives access by itself:
 | Invited person | Opens the link from **Users → Invitations** and joins with Google or a password. Gets the role and branch of the invitation. |
 | Everybody else | Refused (`invitation_required`) |
 
-Invitations work once, for 7 days, only for the invited email, and never for administrator roles. The link is sent by email when `MAIL_*` is set up. The page shows if the email was sent, and the link can always be copied.
+Invitations work once, for 7 days, only for the invited email, and never for administrator roles. The link is sent by email when `MAIL_*` is set up. The page shows the state of the email (queued, sending, sent, failed), and the new link can be copied at once. A failed email can be sent again with the same link.
 
 ## Emails
 
@@ -93,9 +94,44 @@ Invitations work once, for 7 days, only for the invited email, and never for adm
    MAIL_FROM_ADDRESS=your.address@gmail.com
    ```
 
-3. On a server with `config:cache`, run `php artisan config:cache` again.
+3. On a server with `config:cache`, run `php artisan config:cache` again. Then run `php artisan queue:restart`, because the worker keeps the old values.
 
 The link in the email starts with `FRONTEND_URL`. With `http://localhost:5173` it opens only on your own computer. Other people need a public address.
+
+### Queue worker
+
+No request waits for the mail server. The API saves a job in the table `jobs` and answers; the compose service `queue` sends the email. When the worker is off, emails wait and nothing is lost.
+
+| Email | Job |
+| --- | --- |
+| Invitation, also sent again | `SendInvitationEmail`. Holds only the number of the invitation. Sends nothing when the invitation is used, revoked or expired. |
+| Password reset | `SendPasswordResetEmail` (encrypted). Queued for every address, also without an account, so nobody can find out who has one. Not sent after 60 minutes or when a newer request exists. |
+| Weekly summary | `WeeklySummary` (encrypted). |
+
+An email is tried three times: at once, after 15 seconds and after 60 more seconds. A wrong SMTP password or a refused address fails at once, because trying again cannot help. "Sent" means that the mail server took the email. It does not prove that it is in the inbox.
+
+```bash
+docker compose up -d                                                      # start everything, also the worker
+docker compose exec -u sail laravel.test php artisan migrate              # the worker waits until this is done
+docker compose up -d queue                                                # start only the worker
+docker compose restart queue                                              # start it again (the current email is finished first)
+docker compose logs -f queue                                              # what the worker does
+docker compose exec -u sail laravel.test php artisan emails:status        # waiting, oldest, failed
+docker compose exec -u sail laravel.test php artisan queue:failed         # failed jobs
+docker compose exec -u sail laravel.test php artisan queue:retry <uuid>   # try one again
+docker compose exec -u sail laravel.test php artisan queue:forget <uuid>  # remove one
+```
+
+- **Invitations:** use the button **Retry email** in **Users → Invitations** instead of `queue:retry`. Both send the same link, and never twice.
+- **Password resets:** do not retry old ones. The person asks for a new link. A retry after 60 minutes sends nothing.
+- During development the worker starts again when the code or `.env` changes (`QUEUE_WATCH=1`).
+
+**An email does not arrive:**
+
+1. `emails:status` shows a growing number of ready emails: the worker is off, or it waits for a migration. See `docker compose ps` and `docker compose logs queue`.
+2. The invitation shows **Failed**. The page names the reason: sign-in refused (`MAIL_USERNAME`, app password), address refused, no connection or timeout (`MAIL_HOST`, `MAIL_PORT`, firewall). The same reason is in `storage/logs/laravel.log` ("Email not sent."), without address, link or password.
+3. The invitation shows **Sent**, but there is no email: look in the spam folder and in the "Sent" folder of the Gmail account. Gmail also sends a message back when an address does not exist.
+4. No state is shown: `MAIL_MAILER` is `log`.
 
 ## Tests
 
@@ -131,7 +167,22 @@ First installation:
    * * * * * cd /path/to/backend && php artisan schedule:run >> /dev/null 2>&1
    ```
 
-   It removes old sign-in tokens (every day) and sends the weekly summary (Monday, 08:00). There are no queued jobs, so no queue worker is needed.
+   It removes old sign-in tokens (every day), queues the weekly summary (Monday, 08:00) and writes a warning to the log when emails wait too long.
+8. Start the queue worker with a program that starts it again when it ends, for example Supervisor:
+
+   ```ini
+   [program:sbs-queue]
+   command=php /path/to/backend/artisan queue:work database --queue=emails,default --sleep=1 --tries=3 --timeout=60 --max-time=3600
+   user=www-data
+   autostart=true
+   autorestart=true
+   stopsignal=TERM
+   stopwaitsecs=75
+   redirect_stderr=true
+   stdout_logfile=/var/log/sbs-queue.log
+   ```
+
+   Keep `--timeout` below `retry_after` (90 seconds) in `config/queue.php`, or an email can be sent twice. With Docker use the service `queue` of `compose.yaml` with `QUEUE_WATCH=0`.
 
 Every update:
 
@@ -140,7 +191,8 @@ Every update:
 3. Install the new version, then `composer install --no-dev --optimize-autoloader`
 4. `php artisan migrate --force`
 5. `php artisan config:cache && php artisan route:cache`
-6. `php artisan up`
+6. `php artisan queue:restart`, so the worker uses the new code. It finishes the current email first.
+7. `php artisan up`
 
 Update the backend and the frontend together.
 

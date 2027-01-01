@@ -31,7 +31,7 @@
         <!-- Testing Configuration -->
         <env name="BCRYPT_ROUNDS" value="4"/>
         <env name="CACHE_DRIVER" value="array"/>
-        <env name="QUEUE_CONNECTION" value="sync"/>
+        <env name="QUEUE_CONNECTION" value="database"/>
         <env name="MAIL_MAILER" value="array"/>
     </php>
 </phpunit>

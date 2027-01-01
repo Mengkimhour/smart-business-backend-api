@@ -51,6 +51,46 @@ services:
             postgres:
                 condition: service_healthy
 
+    # Sends the emails. Without it they wait in the "jobs" table and nothing is lost.
+    queue:
+        image: sail-8.5/app
+        working_dir: /var/www/html
+        command: bash docker/queue-worker.sh
+
+        environment:
+            WWWUSER: '${WWWUSER:-1337}'
+            LARAVEL_SAIL: 1
+            # Start the worker again when the code or .env changes. For development only.
+            QUEUE_WATCH: '${QUEUE_WATCH:-1}'
+
+        volumes:
+            - '.:/var/www/html'
+
+        networks:
+            - sail
+
+        depends_on:
+            postgres:
+                condition: service_healthy
+
+        restart: unless-stopped
+
+        # Longer than the 60 seconds that one job may take, so an email is never cut off.
+        stop_grace_period: 75s
+
+        healthcheck:
+            test: ['CMD', 'pgrep', '-f', 'artisan queue:work']
+            interval: 15s
+            timeout: 5s
+            retries: 3
+            start_period: 20s
+
+        logging:
+            driver: json-file
+            options:
+                max-size: '10m'
+                max-file: '3'
+
     postgres:
         image: 'postgres:16'
 

@@ -11,6 +11,7 @@ use App\Rules\ImageValue;
 use App\Services\AccessControlService;
 use App\Services\ActivityLogger;
 use App\Services\InvitationService;
+use App\Services\PasswordResetService;
 use App\Services\TokenService;
 use App\Support\ApiResponse;
 use Illuminate\Http\Request;
@@ -108,9 +109,9 @@ class AuthController extends Controller
                 'branch' => $result['invitation']->branch?->only(['id', 'name']),
                 'expires_at' => $result['invitation']->expires_at,
                 'created_at' => $result['invitation']->created_at,
-            ],
+            ] + $invitations->emailState($result['invitation']),
             'token' => $result['plain_token'],
-            'email_status' => $invitations->sendEmail($result['invitation'], $result['plain_token']),
+            'email_status' => $result['invitation']->email_status ?? 'not_configured',
         ], 'Invitation created', 201);
     }
 
@@ -125,7 +126,7 @@ class AuthController extends Controller
         $invitationsList = $invitations->listInvitations($user->business_id);
 
         return ApiResponse::success([
-            'invitations' => $invitationsList->map(function ($inv) {
+            'invitations' => $invitationsList->map(function ($inv) use ($invitations) {
                 return [
                     'id' => $inv->id,
                     'email' => $inv->email,
@@ -137,9 +138,40 @@ class AuthController extends Controller
                     'revoked_at' => $inv->revoked_at,
                     'invited_by' => $inv->inviter?->only(['id', 'name', 'email']),
                     'created_at' => $inv->created_at,
-                ];
+                ] + $invitations->emailState($inv);
             }),
         ]);
+    }
+
+    /** A small answer for the page that waits until the emails are sent. */
+    public function invitationEmailStatus(Request $request, InvitationService $invitations)
+    {
+        $user = $request->user();
+
+        if (!$user->hasPermission(['invitations.view', 'users.view'])) {
+            return ApiResponse::error('You do not have permission to view invitations.', 403);
+        }
+
+        $ids = $request->validate(['ids' => ['required', 'array', 'max:100'], 'ids.*' => ['integer']])['ids'];
+
+        return ApiResponse::success([
+            'invitations' => $invitations->emailStatuses($user->business_id, $ids)->map(fn ($inv) => ['id' => $inv->id] + $invitations->emailState($inv)),
+        ]);
+    }
+
+    public function resendInvitation(Request $request, InvitationService $invitations, int $id)
+    {
+        $user = $request->user();
+
+        if (!$user->hasPermission(['invitations.create', 'users.create'])) {
+            return ApiResponse::error('You do not have permission to send invitations.', 403);
+        }
+
+        $queued = $invitations->resendEmail($id, $user->business_id);
+        $invitation = $invitations->emailStatuses($user->business_id, [$id])->first();
+        if ($queued) ActivityLogger::record('user.invitation_resent', $invitation);
+
+        return ApiResponse::success(['invitation' => ['id' => $id] + $invitations->emailState($invitation)], $queued ? 'The email is queued.' : 'The email is already on its way.', 202);
     }
 
     public function revokeInvitation(Request $request, InvitationService $invitations, int $id)
@@ -195,17 +227,12 @@ class AuthController extends Controller
         return ApiResponse::success(['token' => $token, 'user' => $this->profile($user->load('role.permissions', 'branch'))], 'Registered', 201);
     }
 
-    public function forgotPassword(Request $request)
+    /** The answer and its speed are the same for every address. A job looks up the account later. */
+    public function forgotPassword(Request $request, PasswordResetService $resets)
     {
-        $request->validate(['email' => ['required', 'email']]);
-        try {
-            if ($user = User::findByEmail($request->email)) {
-                Password::sendResetLink(['email' => $user->email]);
-            }
-        } catch (\Throwable $e) {
-            \Illuminate\Support\Facades\Log::warning('Password reset link delivery failed: ' . $e->getMessage());
-        }
-        return ApiResponse::success(null, 'If an account exists, a reset link has been sent.');
+        $resets->request($request->validate(['email' => ['required', 'string', 'email', 'max:255']])['email']);
+
+        return ApiResponse::success(null, 'If an account exists with this email address, a password reset link will be sent.');
     }
 
     public function resetPassword(Request $request)
