@@ -49,6 +49,12 @@ RUN rm -rf tests docker docs .github phpunit*.xml \
     && ln -sfn /var/www/html/storage/app/public public/storage \
     && chown -R www-data:www-data storage bootstrap/cache
 
+# Given by docker/release/build.sh, so that everybody can see which code is inside
+ARG VERSION=dev REVISION=unknown
+LABEL org.opencontainers.image.title="Angkor Mart backend (Laravel, PHP-FPM)" \
+      org.opencontainers.image.version="$VERSION" \
+      org.opencontainers.image.revision="$REVISION"
+
 USER www-data
 ENV APP_ENV=production APP_DEBUG=false
 STOPSIGNAL SIGTERM
