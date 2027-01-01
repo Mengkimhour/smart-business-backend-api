@@ -3,7 +3,9 @@
 namespace Tests\Feature;
 
 use App\Models\Branch;
+use App\Models\EmailDelivery;
 use App\Models\Inventory;
+use App\Models\OrderCancellation;
 use App\Models\Product;
 use App\Models\Purchase;
 use App\Models\Refund;
@@ -12,12 +14,14 @@ use App\Models\Sale;
 use App\Models\Supplier;
 use App\Models\User;
 use App\Models\UserInvitation;
+use App\Services\EmailDeliveryService;
 use App\Services\InventoryTransferService;
 use App\Services\InvitationService;
 use App\Services\OrderCancellationService;
 use App\Services\PasswordResetService;
 use App\Services\PurchaseService;
 use App\Services\RefundService;
+use App\Services\SaleApprovalService;
 use App\Services\SaleService;
 use App\Services\UnresolvedPaymentService;
 use Closure;
@@ -259,5 +263,66 @@ class ConcurrencyTest extends BaseTestCase
         DB::table('jobs')->delete();
         $this->assertSame(self::PROCESSES, $this->together(fn () => app(PasswordResetService::class)->request('clicks@example.test')));
         $this->assertSame(1, DB::table('jobs')->count());
+    }
+
+    public function test_one_barcode_is_given_to_one_product(): void
+    {
+        $user = $this->user();
+        $this->assertSame(1, $this->together(fn (int $i) => Product::create([
+            'business_id' => $user->business_id, 'name' => "Race {$i}", 'sku' => "RACE-{$i}", 'barcode' => ' 0099 88', 'cost_price' => 1, 'selling_price' => 2,
+        ])));
+        $this->assertSame(1, Product::where('barcode_key', '009988')->count());
+    }
+
+    public function test_cancellations_are_asked_for_and_approved_once(): void
+    {
+        $product = $this->product('SKU-1008', 50);
+        $sale = $this->checkout($product, 4);
+        $this->assertSame(1, $this->together(fn () => app(OrderCancellationService::class)->request($sale->id, $this->user(), 'Race')));
+        $id = OrderCancellation::where('sale_id', $sale->id)->where('status', 'pending')->sole()->id;
+
+        $this->assertSame(1, $this->together(fn () => app(OrderCancellationService::class)->approve($id, $this->user(), [])));
+        $this->assertSame(50.0, $this->stock($product));
+        $this->assertSame(1, Refund::where('sale_id', $sale->id)->count());
+    }
+
+    public function test_an_approval_is_used_for_one_sale(): void
+    {
+        $product = $this->product('SKU-1009', 50);
+        $cashier = User::where('email', 'piseth@sbs.com')->firstOrFail();
+        $token = app(SaleApprovalService::class)->approve($cashier, [
+            'email' => 'vanna@sbs.com', 'password' => config('sbs.demo_password'), 'branch_id' => $cashier->branch_id, 'discount_percent' => 20, 'reason' => 'Race',
+        ])['token'];
+        $this->assertSame(1, $this->together(fn () => app(SaleService::class)->checkout($cashier, [
+            'items' => [['product_id' => $product->id, 'qty' => 1]], 'payment_method' => 'cash', 'discount_percent' => 20, 'approval_token' => $token,
+        ])));
+        $this->assertSame(49.0, $this->stock($product));
+    }
+
+    /** 10 pieces at 2.00, then six deliveries of 10 at 3, 4, 5, 6, 7 and 8: (20 + 330) / 70 = 5.00 */
+    public function test_the_average_cost_counts_every_delivery(): void
+    {
+        $product = $this->product('SKU-1010', 10);
+        Inventory::where('product_id', $product->id)->where('branch_id', '<>', $this->user()->branch_id)->update(['quantity' => 0]);
+        Product::whereKey($product->id)->update(['cost_price' => 2]);
+        $supplier = Supplier::firstOrFail()->id;
+        $orders = array_map(fn (int $cost) => app(PurchaseService::class)->create($this->user(), [
+            'supplier_id' => $supplier, 'branch_id' => $this->user()->branch_id, 'items' => [['product_id' => $product->id, 'qty' => 10, 'cost' => $cost]],
+        ])->id, range(3, 8));
+
+        $this->assertSame(self::PROCESSES, $this->together(fn (int $i) => app(PurchaseService::class)->receive($orders[$i], $this->user())));
+        $this->assertSame([70.0, '5.0000'], [$this->stock($product), (string) $product->fresh()->cost_price]);
+    }
+
+    public function test_one_email_is_sent_by_one_worker(): void
+    {
+        $file = tempnam(sys_get_temp_dir(), 'mail');
+        $this->together(fn () => app(EmailDeliveryService::class)->once('race-1', 'invitation', null, function () use ($file) {
+            file_put_contents($file, 'x', FILE_APPEND);
+            usleep(200000);
+        }));
+        $this->assertSame('x', file_get_contents($file));
+        $this->assertSame('sent', EmailDelivery::where('operation', 'race-1')->value('status'));
+        unlink($file);
     }
 }
