@@ -1,21 +1,39 @@
-name: Tests
+name: Backend
 
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with: { php-version: '8.5', extensions: 'pdo_pgsql, mbstring, intl, gd, bcmath, zip', coverage: none }
+      - run: composer validate --strict --no-check-publish
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Syntax of every PHP file
+        run: git ls-files '*.php' | xargs -P4 -n1 php -l | (! grep -v '^No syntax errors')
+      - name: Code style
+        run: vendor/bin/pint --test
+      - name: Known vulnerabilities
+        run: composer audit --locked
+      - name: Shell scripts
+        run: git ls-files '*.sh' | xargs shellcheck --severity=warning
+
   tests:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        php: ['8.2', '8.4']
-
     services:
       postgres:
         image: postgres:16
@@ -39,11 +57,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2
-        with:
-          php-version: ${{ matrix.php }}
-          extensions: pdo_pgsql, mbstring, intl, gd, bcmath
-          coverage: none
-      - run: composer validate --no-check-publish
+        with: { php-version: '8.5', extensions: 'pdo_pgsql, mbstring, intl, gd, bcmath, zip, pcntl, posix', coverage: none }
       - run: composer install --no-interaction --prefer-dist --no-progress
       - name: Create the application key
         run: echo "APP_KEY=base64:$(openssl rand -base64 32)" >> "$GITHUB_ENV"
@@ -55,7 +69,12 @@ jobs:
           php artisan migrate --force
           php artisan migrate:rollback --force
           php artisan migrate --seed --force
-          php artisan config:cache && php artisan route:cache && php artisan optimize:clear
+
+      - name: Every cache command works
+        env: { APP_ENV: production, CACHE_DRIVER: array }
+        run: |
+          for command in config:cache route:cache event:cache view:cache; do php artisan "$command"; done
+          php artisan optimize:clear
 
       - name: Feature tests
         run: vendor/bin/phpunit
@@ -65,5 +84,31 @@ jobs:
           createdb -h 127.0.0.1 -U sail sbs_concurrency_isolated_test
           vendor/bin/phpunit -c phpunit.concurrency.xml
 
-      - name: Known vulnerabilities (information only, see README "Known limits")
-        run: composer audit --locked || true
+  # The images and the Compose file of the server. nginx belongs to the frontend project.
+  infrastructure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Settings that exist only in this run
+        run: |
+          mkdir -p "$RUNNER_TEMP/backups"
+          sed -e "s|^APP_KEY=.*|APP_KEY=base64:$(openssl rand -base64 32)|" \
+              -e "s|^DB_PASSWORD=.*|DB_PASSWORD=$(openssl rand -hex 24)|" \
+              -e "s|^POSTGRES_ADMIN_PASSWORD=.*|POSTGRES_ADMIN_PASSWORD=$(openssl rand -hex 24)|" \
+              -e 's|^MAIL_MAILER=.*|MAIL_MAILER=log|' \
+              -e "s|^BACKUP_PATH=.*|BACKUP_PATH=$RUNNER_TEMP/backups|" \
+              .env.production.example > .env.production
+      - run: docker compose --env-file .env.example config --quiet
+      - run: docker compose -f compose.production.yaml --env-file .env.production config --quiet
+      - run: docker compose -f compose.production.yaml --env-file .env.production build app backup
+      - name: Start everything except nginx and read a backup back
+        run: |
+          stack() { docker compose -f compose.production.yaml --env-file .env.production "$@"; }
+          stack up -d --wait --wait-timeout 180 postgres app queue scheduler backup || { stack ps -a; stack logs --tail 50; exit 1; }
+          stack exec -T app sbs-healthcheck web
+          stack exec -T backup backup.sh
+          newest=$(stack exec -T backup ls /backups/daily | tail -n 1)
+          stack exec -T backup restore.sh verify "daily/$newest"
+      - if: always()
+        run: docker compose -f compose.production.yaml --env-file .env.production down --volumes
